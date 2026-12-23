@@ -1,5 +1,6 @@
 """Persistent, narrowing limits for the current shopping request."""
 import re
+import time
 
 from backend.app.models import CheckoutState, User
 from backend.app.services.guardrails import normalize_allergens
@@ -33,6 +34,8 @@ def remember(db, uid, message):
         db.add(state)
     temp = dict(state.constraints)
     text = message.casefold().replace(",", "")
+    # Delivery minutes are not a rupee ceiling.
+    text = re.sub(r"\b(under|within|below|max) (\d+)\s*min", r"\2 min", text)
     amounts = re.findall(r"(?:under|below|within|budget(?: of)?|up to|max|₹|rs\.?)\s*[:₹]?\s*(\d{1,7})\b|\b(\d{1,7})\s*(?:ke andar|rupees?)", text)
     if amounts:
         temp["budget"] = min(temp.get("budget", 50000), *(int(a or b) for a, b in amounts))
@@ -51,3 +54,29 @@ def remember(db, uid, message):
     result = limits(db, user)
     db.commit()
     return result
+
+def recent_dialogue(db, uid):
+    state = db.get(CheckoutState, uid)
+    data = state.constraints if state else {}
+    if time.time() - data.get("last_turn", 0) > 1800:
+        return []
+    return data.get("dialogue", [])
+
+
+def save_dialogue(db, uid, message, answer):
+    lock_user(db, uid)
+    state = db.get(CheckoutState, uid)
+    if state:
+        turns = recent_dialogue(db, uid)
+        turns.append({"request": message[:400], "response": answer[:400]})
+        state.constraints = dict(state.constraints, dialogue=turns[-4:], last_turn=time.time())
+        db.commit()
+
+
+def reset_dialogue(db, uid):
+    lock_user(db, uid)
+    state = db.get(CheckoutState, uid)
+    if state:
+        state.constraints = {k: v for k, v in state.constraints.items()
+                             if k not in ("dialogue", "last_turn")}
+        db.commit()

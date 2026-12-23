@@ -70,3 +70,36 @@ class CheckoutTests(unittest.TestCase):
         with self.assertRaises(shop.CommerceError) as error:
             shop.place_order_service(*args, key)
         self.assertEqual(error.exception.code, "confirmation_expired")
+
+    def test_swap_is_atomic_and_preserves_quantity(self):
+        args = self.db, self.user
+        self.db.get(Dish, "rice").spice_level = 5
+        self.db.commit()
+        shop.add_to_cart_service(*args, "rice", 2)
+        key = shop.preview_order_service(*args)["confirmation_id"]
+        remember(self.db, self.user.id, "no peanuts")
+        with self.assertRaises(shop.CommerceError):
+            shop.replace_cart_item_service(*args, "rice", "nuts", True)
+        self.assertEqual(shop.view_cart_service(*args)["items"][0]["dish_id"], "rice")
+        self.db.add(Dish(id="mild", name="Mild", restaurant_id="r", price=180,
+                         prep_minutes=10, rating=4, veg_type="veg", spice_level=1))
+        self.db.commit()
+        result = shop.replace_cart_item_service(*args, "rice", "mild", True)
+        self.assertEqual((result["items"][0]["dish_id"], result["total"]), ("mild", 385))
+        with self.assertRaises(shop.CommerceError):
+            shop.place_order_service(*args, key)
+
+    def test_budget_is_not_a_delivery_deadline(self):
+        budget, diet, blocked = remember(self.db, self.user.id, "₹300 ke andar, peanuts nahi, within 30 minutes")
+        self.assertEqual((budget, diet, blocked), (300, "veg", {"peanut"}))
+
+    def test_history_reset_preserves_limits(self):
+        from backend.app.services.constraints import save_dialogue, reset_dialogue, recent_dialogue
+        uid = self.user.id
+        remember(self.db, uid, "no dairy")
+        for n in range(6):
+            save_dialogue(self.db, uid, str(n), "which dish?")
+        self.assertEqual(len(recent_dialogue(self.db, uid)), 4)
+        reset_dialogue(self.db, uid)
+        self.assertEqual(recent_dialogue(self.db, uid), [])
+        self.assertIn("dairy", remember(self.db, uid, "dosa")[2])

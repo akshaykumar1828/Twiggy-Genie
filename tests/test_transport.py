@@ -26,6 +26,7 @@ class ProtocolTests(unittest.TestCase):
             token = client.post("/api/eval/token", json={}).json()["token"]
             client.portal.call(self.exercise, token)
             self.check_consent(client)
+            self.check_local_flow(client, token)
 
     def check_consent(self, client):
         with SessionLocal() as db:
@@ -64,6 +65,32 @@ class ProtocolTests(unittest.TestCase):
             self.assertIn("placed", say("yes")["reply"])
             self.assertIn("preview", say("yes")["reply"])
             self.assertEqual(planner.ainvoke.await_count, 3)
+
+    def check_local_flow(self, client, token):
+        with SessionLocal() as db:
+            db.get(Dish, "rice").spice_level = 5
+            db.add(Dish(id="mild", restaurant_id="demo", name="Mild rice", price=170,
+                        veg_type="veg", prep_minutes=10, rating=4, spice_level=1))
+            db.commit()
+        headers = {"Authorization": "Bearer " + token}
+        def say(message):
+            return client.post("/api/chat", headers=headers, json={"message": message}).raise_for_status().json()
+
+        with patch("genie.agent.get_settings") as settings:
+            settings.return_value.groq_api_key = ""
+            self.assertEqual(say("₹500 ke andar kuch teekha, peanuts nahi")["cart"]["total"], 225)
+            self.assertEqual(say("isko do kar do")["cart"]["total"], 425)
+            self.assertEqual(say("make it less spicy")["cart"]["total"], 365)
+            self.assertIn("placed", say("haan")["reply"])
+        order = client.get("/api/orders", headers=headers).json()["orders"][0]
+        url = "/api/orders/" + order["order_id"]
+        client.post(url + "/cancel", headers=headers).raise_for_status()
+        self.assertIn("CANCELLED", client.get(url + "/stream", headers=headers).text)
+        other = client.post("/api/eval/token", json={}).json()["token"]
+        other_headers = {"Authorization": "Bearer " + other}
+        stream = client.get(url + "/stream", headers=other_headers)
+        self.assertIn("Order not found", stream.text)
+        self.assertNotIn(order["order_id"], stream.text)
 
     async def exercise(self, token):
         async with connect(app, token) as session:

@@ -134,3 +134,30 @@ export async function streamChat(
     }
   }
 }
+export async function followOrder(id: string, signal: AbortSignal, onStatus: (status: string) => void) {
+  const token = getToken()
+  const response = await fetch(`/api/orders/${encodeURIComponent(id)}/stream`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal,
+  })
+  if (!response.ok || !response.body) throw new Error('Status stream unavailable')
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) throw new Error('Status stream closed')
+      buffer += value
+      const events = buffer.split(/\r?\n\r?\n/)
+      buffer = events.pop() || ''
+      for (const event of events) {
+        const data = JSON.parse(event.match(/^data: *(.*)$/m)?.[1] || '{}')
+        if (data.order_id !== id || !data.status) throw new Error('Unexpected order event')
+        onStatus(data.status)
+        if (['DELIVERED', 'CANCELLED'].includes(data.status)) return
+      }
+    }
+  } finally {
+    await reader.cancel()
+  }
+}

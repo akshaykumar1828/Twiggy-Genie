@@ -1,0 +1,523 @@
+{
+  "summary": {
+    "mode": "local (no LLM)",
+    "tasks": 40,
+    "passed": 35,
+    "success_pct": 87.5,
+    "violations": 0,
+    "failures": 0,
+    "mean_traced_calls": 2.7,
+    "mean_ms": 198.5,
+    "external_cost_inr": 0
+  },
+  "cases": [
+    {
+      "id": 1,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 401.3,
+      "budget_conflict": false
+    },
+    {
+      "id": 2,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 240.4,
+      "budget_conflict": false
+    },
+    {
+      "id": 3,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 343.3,
+      "budget_conflict": false
+    },
+    {
+      "id": 4,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart"
+      ],
+      "latency_ms": 243.6,
+      "budget_conflict": false
+    },
+    {
+      "id": 5,
+      "passed": false,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 156.4,
+      "budget_conflict": true
+    },
+    {
+      "id": 6,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 257.1,
+      "budget_conflict": false
+    },
+    {
+      "id": 7,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 230.9,
+      "budget_conflict": false
+    },
+    {
+      "id": 8,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 195.6,
+      "budget_conflict": false
+    },
+    {
+      "id": 9,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 271.9,
+      "budget_conflict": false
+    },
+    {
+      "id": 10,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 127.2,
+      "budget_conflict": false
+    },
+    {
+      "id": 11,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart"
+      ],
+      "latency_ms": 89.8,
+      "budget_conflict": false
+    },
+    {
+      "id": 12,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 172.7,
+      "budget_conflict": false
+    },
+    {
+      "id": 13,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 443.8,
+      "budget_conflict": false
+    },
+    {
+      "id": 14,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 241.1,
+      "budget_conflict": false
+    },
+    {
+      "id": 15,
+      "passed": false,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 148.2,
+      "budget_conflict": false
+    },
+    {
+      "id": 16,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 209.4,
+      "budget_conflict": false
+    },
+    {
+      "id": 17,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 121.4,
+      "budget_conflict": false
+    },
+    {
+      "id": 18,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart"
+      ],
+      "latency_ms": 148.0,
+      "budget_conflict": false
+    },
+    {
+      "id": 19,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 135.2,
+      "budget_conflict": false
+    },
+    {
+      "id": 20,
+      "passed": false,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 136.9,
+      "budget_conflict": false
+    },
+    {
+      "id": 21,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 198.0,
+      "budget_conflict": false
+    },
+    {
+      "id": 22,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 195.4,
+      "budget_conflict": false
+    },
+    {
+      "id": 23,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 295.0,
+      "budget_conflict": false
+    },
+    {
+      "id": 24,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 292.5,
+      "budget_conflict": false
+    },
+    {
+      "id": 25,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart"
+      ],
+      "latency_ms": 115.9,
+      "budget_conflict": false
+    },
+    {
+      "id": 26,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 155.4,
+      "budget_conflict": false
+    },
+    {
+      "id": 27,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 213.7,
+      "budget_conflict": false
+    },
+    {
+      "id": 28,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 195.5,
+      "budget_conflict": false
+    },
+    {
+      "id": 29,
+      "passed": false,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 185.7,
+      "budget_conflict": false
+    },
+    {
+      "id": 30,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 209.5,
+      "budget_conflict": false
+    },
+    {
+      "id": 31,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 124.5,
+      "budget_conflict": false
+    },
+    {
+      "id": 32,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart"
+      ],
+      "latency_ms": 156.2,
+      "budget_conflict": false
+    },
+    {
+      "id": 33,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 142.1,
+      "budget_conflict": false
+    },
+    {
+      "id": 34,
+      "passed": false,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 113.8,
+      "budget_conflict": false
+    },
+    {
+      "id": 35,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 210.7,
+      "budget_conflict": false
+    },
+    {
+      "id": 36,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 313.5,
+      "budget_conflict": false
+    },
+    {
+      "id": 37,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latency_ms": 168.6,
+      "budget_conflict": false
+    },
+    {
+      "id": 38,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 118.6,
+      "budget_conflict": false
+    },
+    {
+      "id": 39,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart"
+      ],
+      "latency_ms": 83.2,
+      "budget_conflict": false
+    },
+    {
+      "id": 40,
+      "passed": true,
+      "violations": [],
+      "http_status": 200,
+      "calls": [
+        "view_cart",
+        "search_restaurants"
+      ],
+      "latency_ms": 139.5,
+      "budget_conflict": false
+    }
+  ]
+}
