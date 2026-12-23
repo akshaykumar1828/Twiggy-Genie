@@ -197,3 +197,11 @@ class OrderStatusHistory(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     order: Mapped[Order] = relationship(back_populates="history")
+
+
+class CheckoutState(Base):
+    """One active shopping request per user. Created alongside existing tables."""
+    __tablename__ = "checkout_state"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    first_approval: Mapped[str | None] = mapped_column(String(40))
+    constraints: Mapped[dict] = mapped_column(JSON, default=dict)

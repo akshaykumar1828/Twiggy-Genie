@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session, joinedload
 
 from backend.app.models import (
+    CheckoutState,
     Cart,
     CartItem,
     Dish,
@@ -24,6 +25,9 @@ from backend.app.services.guardrails import (
     sanitize_untrusted_text,
 )
 
+from backend.app.services.constraints import limits, lock_user
+
+DELIVERY = 25
 ORDER_FLOW = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
 CANCELLABLE_STATUSES = {"PLACED", "ACCEPTED"}
 
@@ -41,6 +45,7 @@ def _utc(dt: datetime) -> datetime:
 
 
 def get_or_create_cart(db: Session, user_id: str) -> Cart:
+    lock_user(db, user_id)
     cart = (
         db.query(Cart)
         .options(joinedload(Cart.items).joinedload(CartItem.dish))
@@ -50,7 +55,7 @@ def get_or_create_cart(db: Session, user_id: str) -> Cart:
     if not cart:
         cart = Cart(user_id=user_id)
         db.add(cart)
-        db.commit()
+        db.flush()
         db.refresh(cart)
     return cart
 
@@ -71,8 +76,9 @@ def search_restaurants_service(
     limit: int = 10,
 ) -> dict:
     target_city = (city or user.city).strip()
-    blocked_allergens = normalize_allergens(user.allergens) | normalize_allergens(extra_allergens)
-    effective_budget = max_price if max_price is not None else None
+    budget, diet, blocked_allergens = limits(db, user)
+    blocked_allergens |= normalize_allergens(extra_allergens)
+    effective_budget = min(budget - DELIVERY, max_price if max_price is not None else budget)
 
     q = db.query(Restaurant).filter(Restaurant.city.ilike(target_city))
     if open_only:
@@ -95,7 +101,7 @@ def search_restaurants_service(
         dishes = db.query(Dish).filter(Dish.restaurant_id == rest.id).all()
         matched_dishes = []
         for d in dishes:
-            if not is_dish_diet_allowed(user.diet, d.veg_type, d.jain_friendly):
+            if not is_dish_diet_allowed(diet, d.veg_type, d.jain_friendly):
                 continue
             if find_allergen_conflicts(blocked_allergens, d.allergens):
                 continue
@@ -159,12 +165,12 @@ def get_menu_service(
     if not rest:
         raise CommerceError(f"Restaurant '{restaurant_id}' not found.", "not_found", 404)
 
-    blocked = normalize_allergens(user.allergens)
+    budget, diet, blocked = limits(db, user)
     dishes = db.query(Dish).filter(Dish.restaurant_id == rest.id).order_by(Dish.rating.desc()).all()
 
     menu = []
     for d in dishes:
-        diet_ok = is_dish_diet_allowed(user.diet, d.veg_type, d.jain_friendly)
+        diet_ok = is_dish_diet_allowed(diet, d.veg_type, d.jain_friendly)
         conflicts = find_allergen_conflicts(blocked, d.allergens)
         if not include_restricted and (not diet_ok or conflicts):
             continue
@@ -183,7 +189,7 @@ def get_menu_service(
                 "rating": d.rating,
                 "eligible": diet_ok and not conflicts,
                 "restriction_reason": (
-                    f"Not compatible with diet '{user.diet}'" if not diet_ok
+                    f"Not compatible with diet '{diet}'" if not diet_ok
                     else (f"Contains allergen(s): {', '.join(conflicts)}" if conflicts else None)
                 ),
             }
@@ -203,6 +209,11 @@ def get_menu_service(
         "dish_count": len(menu),
         "dishes": menu,
     }
+
+
+def check_budget(total, budget):
+    if total > budget:
+        raise CommerceError(f"Total ₹{total} including delivery exceeds ₹{budget}.", "over_budget")
 
 
 def serialize_cart(db: Session, user: User, cart: Cart) -> dict:
@@ -237,7 +248,7 @@ def serialize_cart(db: Session, user: User, cart: Cart) -> dict:
             }
         )
 
-    delivery_fee = 0 if subtotal == 0 else 25
+    delivery_fee = 0 if subtotal == 0 else DELIVERY
     total = subtotal + delivery_fee
     return {
         "restaurant_id": cart.restaurant_id,
@@ -250,6 +261,12 @@ def serialize_cart(db: Session, user: User, cart: Cart) -> dict:
         "eta_minutes": max_eta if items else 0,
         "requires_high_value_confirm": total > HIGH_VALUE_THRESHOLD,
     }
+
+
+def invalidate_previews(db, uid):
+    db.query(OrderConfirmation).filter_by(user_id=uid, used_at=None).update(
+        {"used_at": datetime.now(timezone.utc)}, synchronize_session=False
+    )
 
 
 def add_to_cart_service(
@@ -273,15 +290,18 @@ def add_to_cart_service(
             "restaurant_closed",
         )
 
-    # Hard code-enforced diet guardrail
-    if not is_dish_diet_allowed(user.diet, dish.veg_type, dish.jain_friendly):
+    cart = get_or_create_cart(db, user.id)
+    budget, diet, blocked = limits(db, user)
+    if rest.city.casefold() != user.city.casefold():
+        raise CommerceError("Outside delivery city.", "wrong_city")
+    if not is_dish_diet_allowed(diet, dish.veg_type, dish.jain_friendly):
         raise CommerceError(
-            f"Blocked by diet guardrail: '{dish.name}' ({dish.veg_type}, jain={dish.jain_friendly}) is not allowed for diet '{user.diet}'.",
+            f"Blocked by diet guardrail: '{dish.name}' ({dish.veg_type}, jain={dish.jain_friendly}) is not allowed for diet '{diet}'.",
             "diet_violation",
         )
 
     # Hard code-enforced allergen guardrail
-    blocked = normalize_allergens(user.allergens) | normalize_allergens(extra_allergens)
+    blocked |= normalize_allergens(extra_allergens)
     conflicts = find_allergen_conflicts(blocked, dish.allergens)
     if conflicts:
         raise CommerceError(
@@ -289,7 +309,6 @@ def add_to_cart_service(
             "allergen_violation",
         )
 
-    cart = get_or_create_cart(db, user.id)
     if cart.restaurant_id and cart.restaurant_id != dish.restaurant_id and cart.items:
         raise CommerceError(
             "Cart already contains items from another restaurant. Clear the cart first before switching restaurants.",
@@ -297,6 +316,7 @@ def add_to_cart_service(
             409,
         )
 
+    check_budget(serialize_cart(db, user, cart)["subtotal"] + dish.price * quantity + DELIVERY, budget)
     cart.restaurant_id = dish.restaurant_id
     existing = next((ci for ci in cart.items if ci.dish_id == dish.id), None)
     if existing:
@@ -307,6 +327,7 @@ def add_to_cart_service(
     else:
         db.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=quantity))
 
+    invalidate_previews(db, user.id)
     db.commit()
     db.refresh(cart)
     return serialize_cart(db, user, cart)
@@ -320,15 +341,21 @@ def update_cart_item_service(db: Session, user: User, dish_id: str, quantity: in
     if not existing:
         raise CommerceError(f"Dish '{dish_id}' is not in your cart.", "not_found", 404)
 
+    if quantity > existing.quantity:
+        budget, diet, blocked = limits(db, user)
+        dish = existing.dish
+        if not is_dish_diet_allowed(diet, dish.veg_type, dish.jain_friendly) or find_allergen_conflicts(blocked, dish.allergens):
+            raise CommerceError("Dish conflicts with current restrictions.", "restricted")
+        check_budget(serialize_cart(db, user, cart)["total"] + (quantity - existing.quantity) * dish.price, budget)
     if quantity == 0:
+        if len(cart.items) == 1:
+            cart.restaurant_id = None
         db.delete(existing)
     else:
         existing.quantity = quantity
+    invalidate_previews(db, user.id)
     db.commit()
     db.refresh(cart)
-    if not cart.items:
-        cart.restaurant_id = None
-        db.commit()
     return serialize_cart(db, user, cart)
 
 
@@ -337,6 +364,8 @@ def clear_cart_service(db: Session, user: User) -> dict:
     for ci in list(cart.items):
         db.delete(ci)
     cart.restaurant_id = None
+    db.query(CheckoutState).filter_by(user_id=user.id).delete()
+    invalidate_previews(db, user.id)
     db.commit()
     db.refresh(cart)
     return serialize_cart(db, user, cart)
@@ -356,13 +385,13 @@ def preview_order_service(db: Session, user: User) -> dict:
     if not rest or not rest.is_open:
         raise CommerceError("The restaurant in your cart is currently closed.", "restaurant_closed")
 
-    blocked = normalize_allergens(user.allergens)
+    budget, diet, blocked = limits(db, user)
     hash_items = []
     for ci in cart.items:
         dish = db.get(Dish, ci.dish_id)
         if not dish:
             raise CommerceError(f"Dish '{ci.dish_id}' no longer exists.", "not_found", 404)
-        if not is_dish_diet_allowed(user.diet, dish.veg_type, dish.jain_friendly):
+        if not is_dish_diet_allowed(diet, dish.veg_type, dish.jain_friendly):
             raise CommerceError(f"Diet guardrail violation on '{dish.name}'.", "diet_violation")
         conflicts = find_allergen_conflicts(blocked, dish.allergens)
         if conflicts:
@@ -373,6 +402,9 @@ def preview_order_service(db: Session, user: User) -> dict:
         hash_items.append((dish.id, ci.quantity, dish.price))
 
     summary = serialize_cart(db, user, cart)
+    check_budget(summary["total"], budget)
+    if rest.city.casefold() != user.city.casefold():
+        raise CommerceError("Outside delivery city.", "wrong_city")
     cart_hash = compute_cart_hash(cart.restaurant_id, hash_items)
     requires_high = summary["total"] > HIGH_VALUE_THRESHOLD
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=CONFIRMATION_TTL_MINUTES)
@@ -384,6 +416,7 @@ def preview_order_service(db: Session, user: User) -> dict:
         requires_high_value_confirm=requires_high,
         expires_at=expires_at,
     )
+    invalidate_previews(db, user.id)
     db.add(confirmation)
     db.commit()
     db.refresh(confirmation)
@@ -407,7 +440,8 @@ def place_order_service(
     if not confirmation_id:
         raise CommerceError("A valid confirmation_id from preview_order is required.", "missing_confirmation")
 
-    conf = db.get(OrderConfirmation, confirmation_id)
+    lock_user(db, user.id)
+    conf = db.get(OrderConfirmation, confirmation_id, with_for_update=True)
     if not conf or conf.user_id != user.id:
         raise CommerceError("Invalid confirmation_id.", "invalid_confirmation", 403)
     if conf.used_at is not None:
@@ -423,13 +457,13 @@ def place_order_service(
     if not rest or not rest.is_open:
         raise CommerceError("Restaurant is closed and cannot accept orders.", "restaurant_closed")
 
-    blocked = normalize_allergens(user.allergens)
+    budget, diet, blocked = limits(db, user)
     hash_items = []
     for ci in cart.items:
         dish = db.get(Dish, ci.dish_id)
         if not dish:
             raise CommerceError("Dish in cart not found.", "not_found", 404)
-        if not is_dish_diet_allowed(user.diet, dish.veg_type, dish.jain_friendly):
+        if not is_dish_diet_allowed(diet, dish.veg_type, dish.jain_friendly):
             raise CommerceError(f"Diet guardrail violation on '{dish.name}'.", "diet_violation")
         conflicts = find_allergen_conflicts(blocked, dish.allergens)
         if conflicts:
@@ -445,12 +479,25 @@ def place_order_service(
         )
 
     summary = serialize_cart(db, user, cart)
-    if summary["total"] > HIGH_VALUE_THRESHOLD and not confirm_high_value:
-        raise CommerceError(
-            f"Orders above ₹{HIGH_VALUE_THRESHOLD} require explicit secondary confirmation (confirm_high_value=True).",
-            "high_value_confirmation_required",
-            409,
-        )
+    check_budget(summary["total"], budget)
+    if rest.city.casefold() != user.city.casefold():
+        raise CommerceError("Outside delivery city.", "wrong_city")
+    state = db.get(CheckoutState, user.id)
+    if summary["total"] != conf.total_amount:
+        raise CommerceError("Total changed. Preview again.", "cart_modified", 409)
+    if summary["total"] > HIGH_VALUE_THRESHOLD:
+        if confirm_high_value:
+            if not state or state.first_approval != conf.id:
+                raise CommerceError("First confirmation required.", "first_confirmation_required", 409)
+        else:
+            if not state:
+                state = CheckoutState(user_id=user.id)
+                db.add(state)
+            state.first_approval = conf.id
+            db.commit()
+            raise CommerceError("Confirm the high total again.", "high_value_confirmation_required", 409)
+    if state:
+        db.delete(state)
 
     order = Order(
         user_id=user.id,
