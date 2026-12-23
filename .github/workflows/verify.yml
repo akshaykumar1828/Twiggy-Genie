@@ -1,0 +1,45 @@
+name: Verify Twiggy Genie
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Run backend tests without provider credentials
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+          export SECRET_KEY="$(openssl rand -hex 32)" DATABASE_URL=sqlite:// GROQ_API_KEY=''
+          python -m unittest discover -s tests -v
+      - name: Build the deployment image and test with disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          docker build -t twiggy:verify .
+          docker network create twiggy-check
+          export POSTGRES_PASSWORD="$(openssl rand -hex 20)"
+          docker run -d --name db --network twiggy-check -e POSTGRES_PASSWORD postgres:16
+          for i in {1..40}; do
+            if docker exec db pg_isready -h 127.0.0.1 -U postgres; then break; fi
+            sleep 1
+          done
+          export DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@db/postgres"
+          export SECRET_KEY="$(openssl rand -hex 32)"
+          docker run -d --name web --network twiggy-check -p 127.0.0.1:8080:8080 \
+            -e DATABASE_URL -e SECRET_KEY -e COOKIE_SECURE=false twiggy:verify
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:8080/healthz
+          python scripts/smoke.py
+          python scripts/race_check.py
+          docker exec web python -m backend.app.catalogue
+          docker cp web:/app/.catalogue .catalogue
+          python scripts/evaluate.py .catalogue --out local-results.json

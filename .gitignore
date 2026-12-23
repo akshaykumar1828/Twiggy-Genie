@@ -9,3 +9,8 @@ dist/
 target/
 *.log
 results.json
+.catalogue/
+*.sqlite3
+*.db
+groq-results.json
+local-results.json
