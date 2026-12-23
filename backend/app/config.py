@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     token_expire_minutes: int = 60 * 24
 
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

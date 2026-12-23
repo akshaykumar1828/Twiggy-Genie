@@ -83,7 +83,12 @@ def search_restaurants_service(
         q = q.filter(Restaurant.rating >= min_rating)
 
     restaurants = q.order_by(Restaurant.rating.desc()).all()
-    q_text = query.strip().lower() if query else ""
+    _FILTER_WORDS = {
+        "spicy", "hot", "mild", "veg", "vegetarian", "nonveg", "jain",
+        "eggetarian", "cheap", "fast", "quick", "healthy", "food", "dish", "something",
+    }
+    raw_q = query.strip().lower() if query else ""
+    q_text = "" if raw_q in _FILTER_WORDS else raw_q
 
     results = []
     for rest in restaurants:

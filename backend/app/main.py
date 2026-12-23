@@ -9,7 +9,7 @@ from backend.app.database import Base, engine
 from backend.app.routers import auth, commerce, eval as eval_router
 from backend.app.security import decode_token
 from genie.mcp_server import current_user_id, mcp
-
+from backend.app.routers import auth, chat, commerce, eval as eval_router
 mcp_app = mcp.streamable_http_app()
 
 
@@ -63,4 +63,5 @@ async def mcp_auth_middleware(request: Request, call_next):
 app.include_router(auth.router)
 app.include_router(eval_router.router)
 app.include_router(commerce.router)
+app.include_router(chat.router)
 app.mount("/mcp", mcp_app)
