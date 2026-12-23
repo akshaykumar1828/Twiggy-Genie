@@ -27,7 +27,11 @@ _INJECTION_PATTERNS = [
 def normalize_allergens(items: list[str] | None) -> set[str]:
     if not items:
         return set()
-    return {a.strip().lower() for a in items if a and a.strip()}
+    values = {a.strip().lower().replace(" ", "_") for a in items if a and a.strip()}
+    aliases = {"peanuts": "peanut", "groundnut": "peanut", "tree_nuts": "tree_nut", "milk": "dairy", "eggs": "egg", "soya": "soy"}
+    if values.intersection({"nut", "nuts"}):
+        values.update({"peanut", "tree_nut"})
+    return {aliases.get(a, a) for a in values}
 
 
 def is_dish_diet_allowed(user_diet: str, dish_veg_type: str, jain_friendly: bool) -> bool:

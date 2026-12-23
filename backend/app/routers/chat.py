@@ -1,67 +1,75 @@
 import asyncio
 import json
+import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
 
-from backend.app.database import get_db
 from backend.app.models import User
-from backend.app.security import get_current_user
-from backend.app.services.commerce import view_cart_service
+from backend.app.security import extract_bearer_token, get_current_user
 from genie.agent import clear_conversation, run_genie
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+FAILURE = "Chat temporarily unavailable. Check your cart before retrying."
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
+    message: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+
+
+def arguments(request, user, payload):
+    return request.app, user.id, user.city, extract_bearer_token(request), payload.message
 
 
 @router.post("")
-def chat(
-    payload: ChatRequest,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    try:
-        result = run_genie(user, payload.message)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Agent error: {exc}") from exc
+async def chat(request: Request, payload: ChatRequest, user: User = Depends(get_current_user)):
+    calls = []
 
-    return {
-        "reply": result["reply"],
-        "tool_calls": result["tool_calls"],
-        "cart": view_cart_service(db, user),
-    }
+    async def trace(event):
+        calls.append(event)
+
+    try:
+        result = await run_genie(*arguments(request, user, payload), trace)
+        return {**result, "tool_calls": calls}
+    except Exception as exc:
+        logging.error("Chat failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail=FAILURE) from None
 
 
 @router.post("/stream")
-async def chat_stream(
-    payload: ChatRequest,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
+async def chat_stream(request: Request, payload: ChatRequest, user: User = Depends(get_current_user)):
+    args = arguments(request, user, payload)
+
     async def event_gen():
+        queue = asyncio.Queue()
+
+        async def trace(event):
+            await queue.put(("tool", event))
+
+        async def process():
+            try:
+                result = await run_genie(*args, trace)
+                await queue.put(("cart", result["cart"]))
+                await queue.put(("reply", {"reply": result["reply"]}))
+            except Exception as exc:
+                logging.error("Chat failed: %s", type(exc).__name__)
+                await queue.put(("error", {"message": FAILURE}))
+            finally:
+                await queue.put(("done", {}))
+
+        task = asyncio.create_task(process())
         try:
-            result = await asyncio.to_thread(run_genie, user, payload.message)
-        except Exception as exc:
-            yield f"event: error\ndata: {json.dumps({'message': str(exc)})}\n\n"
-            return
+            while True:
+                kind, data = await queue.get()
+                yield f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+                if kind == "done":
+                    break
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
-        for tc in result["tool_calls"]:
-            yield f"event: tool\ndata: {json.dumps(tc, ensure_ascii=False)}\n\n"
-            await asyncio.sleep(0.05)
-
-        cart = view_cart_service(db, user)
-        yield f"event: cart\ndata: {json.dumps(cart, ensure_ascii=False)}\n\n"
-        yield f"event: reply\ndata: {json.dumps({'reply': result['reply']}, ensure_ascii=False)}\n\n"
-        yield "event: done\ndata: {}\n\n"
-
-    return StreamingResponse(event_gen(), media_type="text/event-stream")
+    return StreamingResponse(event_gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/reset")

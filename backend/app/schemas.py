@@ -48,4 +48,4 @@ class UpdateCartItemRequest(BaseModel):
 
 class PlaceOrderRequest(BaseModel):
     confirmation_id: str
-    confirm_high_value: bool = False
+    confirm_high_value: bool = Field(default=False, strict=True)

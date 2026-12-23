@@ -1,3 +1,4 @@
+from pydantic import Field
 from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -5,8 +6,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://twiggy_user:your_strong_password@localhost:5432/twiggy"
     port: int = 8080
+    dev_origin: str | None = None
     public_origin: str = "http://localhost:8080"
-    secret_key: str = "dev-secret-change-in-production"
+    secret_key: str = Field(min_length=32)
     cookie_secure: bool = False
     token_expire_minutes: int = 60 * 24
 
