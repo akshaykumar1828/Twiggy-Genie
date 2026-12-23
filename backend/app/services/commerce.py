@@ -604,7 +604,7 @@ def track_order_service(db: Session, user: User, order_id: str) -> dict:
 def cancel_order_service(db: Session, user: User, order_id: str) -> dict:
     order = (
         db.query(Order)
-        .options(joinedload(Order.items), joinedload(Order.history))
+        .with_for_update()
         .filter(Order.id == order_id, Order.user_id == user.id)
         .first()
     )

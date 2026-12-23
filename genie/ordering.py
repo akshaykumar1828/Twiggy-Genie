@@ -41,6 +41,14 @@ async def edit(text, cart, budget, call, preview):
 
 async def local_order(text, cart, budget, call, preview):
     """Only support clear, bounded requests when Groq is not configured."""
+    venue = re.fullmatch(r"(?:order|get food) from ([^,]{2,80})(?:,.*)?", text)
+    if venue:
+        result = await call("search_restaurants", {"query": venue[1].strip()})
+        found = [v for v in result["restaurants"] if v["name"].casefold() == venue[1].strip()]
+        if len(found) != 1:
+            return "No eligible restaurant matches that name. Which other restaurant should I check?"
+        options = ", ".join(d["name"] for d in found[0]["matching_dishes"][:3])
+        return f"Which dish would you like from this menu: {options}?"
     if cart["items"] or re.search(r"\b(?:don't|never|cancel|avoid|instead|show|list|recommend|from|not)\b", text):
         return "Language ordering is offline. Which dish would you like to review in Browse?"
     filters = {}
