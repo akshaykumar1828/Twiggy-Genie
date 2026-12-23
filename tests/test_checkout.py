@@ -88,3 +88,18 @@ class CheckoutTests(unittest.TestCase):
         self.assertEqual((result["items"][0]["dish_id"], result["total"]), ("mild", 385))
         with self.assertRaises(shop.CommerceError):
             shop.place_order_service(*args, key)
+
+    def test_budget_is_not_a_delivery_deadline(self):
+        budget, diet, blocked = remember(self.db, self.user.id, "₹300 ke andar, peanuts nahi, within 30 minutes")
+        self.assertEqual((budget, diet, blocked), (300, "veg", {"peanut"}))
+
+    def test_history_reset_preserves_limits(self):
+        from backend.app.services.constraints import save_dialogue, reset_dialogue, recent_dialogue
+        uid = self.user.id
+        remember(self.db, uid, "no dairy")
+        for n in range(6):
+            save_dialogue(self.db, uid, str(n), "which dish?")
+        self.assertEqual(len(recent_dialogue(self.db, uid)), 4)
+        reset_dialogue(self.db, uid)
+        self.assertEqual(recent_dialogue(self.db, uid), [])
+        self.assertIn("dairy", remember(self.db, uid, "dosa")[2])
