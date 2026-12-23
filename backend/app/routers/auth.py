@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from backend.app.config import get_settings
+from backend.app.services.commerce import invalidate_previews
+from backend.app.services.constraints import lock_user
 from backend.app.database import get_db
 from backend.app.models import User
 from backend.app.schemas import LoginRequest, ProfileUpdateRequest, SignupRequest
@@ -98,6 +100,8 @@ def update_profile(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_user(db, user.id)
+    invalidate_previews(db, user.id)
     if payload.name is not None:
         user.name = payload.name.strip()
     if payload.city is not None:

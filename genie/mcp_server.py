@@ -1,6 +1,8 @@
 import logging
 from genie import contracts
 from contextvars import ContextVar
+from typing import Annotated
+from pydantic import Field
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
@@ -74,7 +76,7 @@ def search_restaurants(
     max_spice: int | None = None,
     open_only: bool = True,
     extra_allergens: list[str] | None = None,
-    limit: int = 10,
+    limit: Annotated[int, Field(ge=1, le=50)] = 10,
 ) -> contracts.Search:
     """Search eligible open restaurants and dishes filtered by the user's diet, allergens, price, spice, and ETA."""
     return _run(
@@ -126,7 +128,7 @@ def preview_order() -> contracts.Preview:
 
 
 @mcp.tool()
-def place_order(confirmation_id: str, confirm_high_value: bool = False) -> contracts.Order:
+def place_order(confirmation_id: str, confirm_high_value: Annotated[bool, Field(strict=True)] = False) -> contracts.Order:
     """Place the order using a valid confirmation_id from preview_order. First call with confirm_high_value=False. Above Rs 2000 ask again before repeating with True."""
     return _run(lambda db, user: place_order_service(db, user, confirmation_id, confirm_high_value))
 

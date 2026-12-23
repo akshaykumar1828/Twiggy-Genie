@@ -52,3 +52,21 @@ class CheckoutTests(unittest.TestCase):
             shop.update_cart_item_service(*args, "rice", quantity)
         with self.assertRaises(shop.CommerceError):
             shop.place_order_service(*args, key)
+
+    def test_foreign_and_expired_confirmation(self):
+        from datetime import datetime, timezone, timedelta
+        from backend.app.models import OrderConfirmation
+        args = self.db, self.user
+        shop.add_to_cart_service(*args, "rice")
+        key = shop.preview_order_service(*args)["confirmation_id"]
+        other = User(email="other@example.org", password_hash="unused")
+        self.db.add(other)
+        self.db.commit()
+        with self.assertRaises(shop.CommerceError) as error:
+            shop.place_order_service(self.db, other, key)
+        self.assertEqual(error.exception.code, "invalid_confirmation")
+        self.db.get(OrderConfirmation, key).expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        self.db.commit()
+        with self.assertRaises(shop.CommerceError) as error:
+            shop.place_order_service(*args, key)
+        self.assertEqual(error.exception.code, "confirmation_expired")
