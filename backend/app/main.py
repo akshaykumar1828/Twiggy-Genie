@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.app.database import Base, engine
-from backend.app.routers import auth, commerce, eval as eval_router
+from backend.app.config import get_settings
+from starlette.routing import Route
 from backend.app.security import decode_token
 from genie.mcp_server import current_user_id, mcp
 from backend.app.routers import auth, chat, commerce, eval as eval_router
@@ -28,7 +29,7 @@ app = FastAPI(title="Twiggy Genie API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[get_settings().public_origin],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -37,7 +38,10 @@ app.add_middleware(
 
 @app.middleware("http")
 async def mcp_auth_middleware(request: Request, call_next):
-    if request.url.path.startswith("/mcp"):
+    origin = request.headers.get("origin")
+    if origin and origin != get_settings().public_origin and request.method not in ("GET", "OPTIONS", "HEAD"):
+        return JSONResponse(status_code=403, content={"error": "Forbidden origin"})
+    if request.url.path.rstrip("/") == "/mcp":
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.lower().startswith("bearer "):
             return JSONResponse(
@@ -64,4 +68,12 @@ app.include_router(auth.router)
 app.include_router(eval_router.router)
 app.include_router(commerce.router)
 app.include_router(chat.router)
-app.mount("/mcp", mcp_app)
+
+
+class MCPTransport:
+    async def __call__(self, scope, receive, send):
+        await mcp.session_manager.handle_request(scope, receive, send)
+
+
+for path in ("/mcp", "/mcp/"):
+    app.router.routes.append(Route(path, MCPTransport(), methods=["GET", "POST", "DELETE"]))

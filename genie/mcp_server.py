@@ -1,6 +1,11 @@
+import logging
+from genie import contracts
 from contextvars import ContextVar
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from urllib.parse import urlsplit
+from backend.app.config import get_settings
 
 from backend.app.database import SessionLocal
 from backend.app.models import User
@@ -25,6 +30,12 @@ current_user_id: ContextVar[str] = ContextVar("current_user_id", default="")
 mcp = FastMCP(
     "Twiggy Genie",
     stateless_http=True,
+    json_response=True,
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["127.0.0.1:*", "localhost:*", urlsplit(get_settings().public_origin).netloc],
+        allowed_origins=[get_settings().public_origin],
+    ),
     streamable_http_path="/",
 )
 
@@ -45,7 +56,10 @@ def _run(fn) -> dict:
             user = _get_user(db)
             return fn(db, user)
         except CommerceError as exc:
-            return {"error": True, "code": exc.code, "message": exc.message}
+            raise ValueError(f"{exc.code}: {exc.message}") from None
+        except Exception as exc:
+            logging.error("Commerce failure: %s", type(exc).__name__)
+            raise ValueError("Commerce temporarily unavailable") from None
 
 
 @mcp.tool()
@@ -61,7 +75,7 @@ def search_restaurants(
     open_only: bool = True,
     extra_allergens: list[str] | None = None,
     limit: int = 10,
-) -> dict:
+) -> contracts.Search:
     """Search eligible open restaurants and dishes filtered by the user's diet, allergens, price, spice, and ETA."""
     return _run(
         lambda db, user: search_restaurants_service(
@@ -72,7 +86,7 @@ def search_restaurants(
 
 
 @mcp.tool()
-def get_menu(restaurant_id: str, include_restricted: bool = False) -> dict:
+def get_menu(restaurant_id: str, include_restricted: bool = False) -> contracts.Menu:
     """Get the menu for a restaurant. Automatically filters out dishes violating the user's diet or allergens unless include_restricted=True."""
     return _run(lambda db, user: get_menu_service(db, user, restaurant_id, include_restricted))
 
@@ -82,54 +96,54 @@ def add_to_cart(
     dish_id: str,
     quantity: int = 1,
     extra_allergens: list[str] | None = None,
-) -> dict:
+) -> contracts.Cart:
     """Add a dish to the user's cart. Enforces diet, allergen, open-restaurant, and quantity guardrails in code."""
     return _run(lambda db, user: add_to_cart_service(db, user, dish_id, quantity, extra_allergens))
 
 
 @mcp.tool()
-def update_cart_item(dish_id: str, quantity: int) -> dict:
+def update_cart_item(dish_id: str, quantity: int) -> contracts.Cart:
     """Set the quantity of a dish in the cart (0 removes the item)."""
     return _run(lambda db, user: update_cart_item_service(db, user, dish_id, quantity))
 
 
 @mcp.tool()
-def clear_cart() -> dict:
+def clear_cart() -> contracts.Cart:
     """Remove all items from the user's cart."""
     return _run(lambda db, user: clear_cart_service(db, user))
 
 
 @mcp.tool()
-def view_cart() -> dict:
+def view_cart() -> contracts.Cart:
     """View the authenticated user's current cart, subtotal, delivery fee, total, and ETA."""
     return _run(lambda db, user: view_cart_service(db, user))
 
 
 @mcp.tool()
-def preview_order() -> dict:
+def preview_order() -> contracts.Preview:
     """Validate the cart and generate a short-lived, single-use confirmation_id required by place_order."""
     return _run(lambda db, user: preview_order_service(db, user))
 
 
 @mcp.tool()
-def place_order(confirmation_id: str, confirm_high_value: bool = False) -> dict:
-    """Place the order using a valid confirmation_id from preview_order. Orders above Rs 2000 require confirm_high_value=True."""
+def place_order(confirmation_id: str, confirm_high_value: bool = False) -> contracts.Order:
+    """Place the order using a valid confirmation_id from preview_order. First call with confirm_high_value=False. Above Rs 2000 ask again before repeating with True."""
     return _run(lambda db, user: place_order_service(db, user, confirmation_id, confirm_high_value))
 
 
 @mcp.tool()
-def track_order(order_id: str) -> dict:
+def track_order(order_id: str) -> contracts.Order:
     """Track the current status and history of an order belonging to the authenticated user."""
     return _run(lambda db, user: track_order_service(db, user, order_id))
 
 
 @mcp.tool()
-def cancel_order(order_id: str) -> dict:
+def cancel_order(order_id: str) -> contracts.Order:
     """Cancel an order if it is still in PLACED or ACCEPTED status."""
     return _run(lambda db, user: cancel_order_service(db, user, order_id))
 
 
 @mcp.tool()
-def order_history() -> dict:
+def order_history() -> contracts.History:
     """List the user's recent orders."""
     return _run(lambda db, user: {"orders": order_history_service(db, user)})

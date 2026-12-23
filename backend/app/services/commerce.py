@@ -22,7 +22,6 @@ from backend.app.services.guardrails import (
     find_allergen_conflicts,
     is_dish_diet_allowed,
     normalize_allergens,
-    sanitize_untrusted_text,
 )
 
 from backend.app.services.constraints import limits, lock_user
@@ -141,7 +140,6 @@ def search_restaurants_service(
                 "name": rest.name,
                 "city": rest.city,
                 "cuisine": rest.cuisine,
-                "description": sanitize_untrusted_text(rest.description),
                 "rating": rest.rating,
                 "open_hours": rest.open_hours,
                 "is_open": rest.is_open,
@@ -201,7 +199,6 @@ def get_menu_service(
             "name": rest.name,
             "city": rest.city,
             "cuisine": rest.cuisine,
-            "description": sanitize_untrusted_text(rest.description),
             "rating": rest.rating,
             "is_open": rest.is_open,
             "open_hours": rest.open_hours,
