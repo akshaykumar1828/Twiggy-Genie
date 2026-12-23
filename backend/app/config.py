@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    database_url: str = "postgresql+psycopg://twiggy_user:your_strong_password@localhost:5432/twiggy"
+    database_url: str
     port: int = 8080
     dev_origin: str | None = None
     public_origin: str = "http://localhost:8080"

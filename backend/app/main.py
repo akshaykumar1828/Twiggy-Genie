@@ -1,4 +1,9 @@
 import asyncio
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 import time
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
@@ -25,6 +30,7 @@ async def lifespan(app: FastAPI):
             yield
         finally:
             sim_task.cancel()
+            await asyncio.gather(sim_task, return_exceptions=True)
 
 
 app = FastAPI(title="Twiggy Genie API", version="1.0.0", lifespan=lifespan)
@@ -99,7 +105,13 @@ async def mcp_auth_middleware(request: Request, call_next):
             return await call_next(request)
         finally:
             current_user_id.reset(ctx_token)
-    return await call_next(request)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 app.include_router(auth.router)
@@ -115,3 +127,23 @@ class MCPTransport:
 
 for path in ("/mcp", "/mcp/"):
     app.router.routes.append(Route(path, MCPTransport(), methods=["GET", "POST", "DELETE"]))
+
+
+@app.get("/healthz", include_in_schema=False)
+def health():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        return JSONResponse({"status": "unavailable"}, status_code=503)
+    return {"status": "ok"}
+
+
+# Keep static files under their own route so an unknown API path stays a 404.
+web = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if (web / "index.html").is_file():
+    app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(web / "index.html", headers={"Cache-Control": "no-cache"})
