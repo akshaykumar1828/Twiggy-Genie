@@ -7,7 +7,7 @@ pydantic-settings
 python-dotenv
 pyjwt
 pwdlib[argon2]
-mcp[cli]
+mcp[cli]<2
 langgraph
 langchain-groq
 httpx
