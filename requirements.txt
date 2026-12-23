@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+sqlalchemy>=2.0
+psycopg[binary]
+pydantic>=2.0
+pydantic-settings
+python-dotenv
+pyjwt
+pwdlib[argon2]
+mcp[cli]
+langgraph
+langchain-groq
+httpx
