@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   apiFetch,
+  followOrder,
   getToken,
   setToken,
   streamChat,
@@ -88,6 +89,9 @@ export default function App() {
   // Genie Chat + Cart
   const [messages, setMessages] = useState<Msg[]>([])
   const [input, setInput] = useState('')
+  const feed = useRef<HTMLDivElement>(null)
+  const [progress, setProgress] = useState('')
+  const [trackingError, setTrackingError] = useState(false)
   const [sending, setSending] = useState(false)
   const [cart, setCart] = useState<Cart | null>(null)
   const [secondApproval, setSecondApproval] = useState(false)
@@ -142,12 +146,44 @@ export default function App() {
       .finally(() => setLoadingAuth(false))
   }, [])
 
+  const active = orders.find(o => !['DELIVERED', 'CANCELLED'].includes(o.status))
+  const activeId = active?.order_id
+  useEffect(() => {
+    if (!activeId || !user) return
+    const controller = new AbortController()
+    let timer: number | undefined
+    async function listen(id: string) {
+      try {
+        await followOrder(id, controller.signal, status => {
+          if (controller.signal.aborted) return
+          setTrackingError(false)
+          setOrders(prev => prev.map(o => o.order_id === id ? { ...o, status } : o))
+          if (['DELIVERED', 'CANCELLED'].includes(status)) {
+            setMessages(prev => [...prev, { role: 'bot', text: `Order ${id} · ${status.toLowerCase()}` }])
+          }
+        })
+      } catch {
+        if (!controller.signal.aborted) {
+          setTrackingError(true)
+          timer = window.setTimeout(() => listen(id), 5000)
+        }
+      }
+    }
+    void listen(activeId)
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [activeId, user])
+
+  useEffect(() => {
+    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
+  }, [messages, progress, tab])
+
   useEffect(() => {
     if (!user || tab !== 'orders') return
-    const id = setInterval(() => {
-      apiFetch<{ orders: Order[] }>('/api/orders').then((r) => setOrders(r.orders)).catch(() => {})
-    }, 5000)
-    return () => clearInterval(id)
+    const controller = new AbortController()
+    apiFetch<{ orders: Order[] }>('/api/orders', { signal: controller.signal })
+      .then(r => setOrders(r.orders))
+      .catch(() => { if (!controller.signal.aborted) setTrackingError(true) })
+    return () => controller.abort()
   }, [user, tab])
 
   useEffect(() => {
@@ -210,19 +246,30 @@ export default function App() {
     setInput('')
     setSending(true)
     const tools: ToolCall[] = []
+    const session = getToken()
     setMessages((m) => [...m, { role: 'user', text: clean }])
 
-    await streamChat(clean, {
-      onTool: (tc) => tools.push(tc),
-      onCart: (c) => setCart(c),
-      onReply: (reply) => setMessages((m) => [...m, { role: 'bot', text: reply, tools: [...tools] }]),
-      onError: (msg) => setMessages((m) => [...m, { role: 'bot', text: `Error: ${msg}`, tools: [...tools] }]),
-      onDone: () => {
-        setSending(false)
-        apiFetch<{ orders: Order[] }>('/api/orders').then((r) => setOrders(r.orders)).catch(() => {})
-      },
-    })
-    setSending(false)
+    try {
+      await streamChat(clean, {
+        onTool: tc => {
+          tools.push(tc)
+          setProgress(tc.tool.replaceAll('_', ' '))
+        },
+        onCart: (c) => { if (getToken() === session) setCart(c) },
+        onReply: (reply) => getToken() === session && setMessages((m) => [...m, { role: 'bot', text: reply, tools: [...tools] }]),
+        onError: (msg) => getToken() === session && setMessages((m) => [...m, { role: 'bot', text: `Error: ${msg}`, tools: [...tools] }]),
+        onDone: () => {
+          if (getToken() !== session) return
+          setSending(false)
+          apiFetch<{ orders: Order[] }>('/api/orders').then(r => { if (getToken() === session) setOrders(r.orders) }).catch(() => setTrackingError(true))
+        },
+      })
+    } catch {
+      setMessages(m => [...m, { role: 'bot', text: 'Connection lost. Check your cart before retrying.' }])
+    } finally {
+      setProgress('')
+      setSending(false)
+    }
   }
 
   async function runBrowse() {
@@ -508,9 +555,14 @@ export default function App() {
                   <button
                     className="btn-ghost"
                     style={{ padding: '5px 12px', fontSize: 13 }}
-                    onClick={() => {
-                      apiFetch('/api/chat/reset', { method: 'POST' })
-                      setMessages([])
+                    disabled={sending}
+                    onClick={async () => {
+                      try {
+                        await apiFetch('/api/chat/reset', { method: 'POST' })
+                        setMessages([])
+                      } catch {
+                        setMessages(m => [...m, { role: 'bot', text: 'Could not reset chat. Try again.' }])
+                      }
                     }}
                   >
                     New chat
@@ -520,6 +572,12 @@ export default function App() {
                 )}
               </div>
 
+              {active && (
+                <button className="delivery-strip" onClick={() => setTab('orders')}>
+                  <span>{active.restaurant_name} · ₹{active.total}</span>
+                  <strong aria-live="polite">{trackingError ? 'Reconnecting…' : active.status.replaceAll('_', ' ').toLowerCase()} →</strong>
+                </button>
+              )}
               {messages.length === 0 ? (
                 <div className="genie-empty">
                   <div className="genie-icon-box">
@@ -542,7 +600,7 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                <div className="chat-stream">
+                <div className="chat-stream" ref={feed} role="log">
                   {messages.map((m, i) => (
                     <div key={i} className={`bubble ${m.role}`}>
                       <div>{m.text}</div>
@@ -556,10 +614,16 @@ export default function App() {
                       )}
                     </div>
                   ))}
-                  {sending && <div className="bubble bot muted">Checking menu &amp; guardrails…</div>}
+                  {sending && <div className="bubble bot muted">{progress || 'Checking your request'}…</div>}
                 </div>
               )}
 
+              {!sending && messages.at(-1)?.role === 'bot' && messages.at(-1)?.text.includes('Reply yes') && (
+                <div className="chip-row">
+                  <button className="prompt-chip" onClick={() => sendMessage('yes')}>Yes, confirm ₹{cart?.total}</button>
+                  <button className="prompt-chip" onClick={() => sendMessage('no')}>No, keep cart</button>
+                </div>
+              )}
               <form
                 className="chat-composer"
                 onSubmit={(e) => {

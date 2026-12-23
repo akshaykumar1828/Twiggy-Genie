@@ -153,22 +153,33 @@ def cancel_order(order_id: str, user: User = Depends(get_current_user), db: Sess
 @router.get("/orders/{order_id}/stream")
 async def stream_order_status(
     order_id: str,
+    db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    uid = user.id
+    # Release the authentication connection before starting a long-lived stream.
+    db.close()
+
     async def event_generator():
+        previous = None
         while True:
             with SessionLocal() as db:
-                order = db.query(Order).filter(Order.id == order_id, Order.user_id == user.id).first()
-                if not order:
-                    yield f"event: error\ndata: {json.dumps({'message': 'Order not found'})}\n\n"
-                    return
-                payload = {"order_id": order.id, "status": order.status}
+                status = db.query(Order.status).filter_by(id=order_id, user_id=uid).scalar()
+            if not status:
+                yield 'event: error\ndata: {"message":"Order not found"}\n\n'
+                return
+            if status != previous:
+                payload = {"order_id": order_id, "status": status}
                 yield f"data: {json.dumps(payload)}\n\n"
-                if order.status in ("DELIVERED", "CANCELLED"):
-                    return
+                previous = status
+            else:
+                yield ": keepalive\n\n"
+            if status in ("DELIVERED", "CANCELLED"):
+                return
             await asyncio.sleep(3)
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(event_generator(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 async def run_order_simulator():
@@ -179,7 +190,7 @@ async def run_order_simulator():
             with SessionLocal() as db:
                 active = db.query(Order).filter(
                     Order.status.in_(ORDER_FLOW[:-1])
-                ).all()
+                ).with_for_update(skip_locked=True).all()
                 for order in active:
                     idx = ORDER_FLOW.index(order.status)
                     next_status = ORDER_FLOW[idx + 1]
