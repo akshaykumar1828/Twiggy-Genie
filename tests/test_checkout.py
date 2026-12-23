@@ -70,3 +70,21 @@ class CheckoutTests(unittest.TestCase):
         with self.assertRaises(shop.CommerceError) as error:
             shop.place_order_service(*args, key)
         self.assertEqual(error.exception.code, "confirmation_expired")
+
+    def test_swap_is_atomic_and_preserves_quantity(self):
+        args = self.db, self.user
+        self.db.get(Dish, "rice").spice_level = 5
+        self.db.commit()
+        shop.add_to_cart_service(*args, "rice", 2)
+        key = shop.preview_order_service(*args)["confirmation_id"]
+        remember(self.db, self.user.id, "no peanuts")
+        with self.assertRaises(shop.CommerceError):
+            shop.replace_cart_item_service(*args, "rice", "nuts", True)
+        self.assertEqual(shop.view_cart_service(*args)["items"][0]["dish_id"], "rice")
+        self.db.add(Dish(id="mild", name="Mild", restaurant_id="r", price=180,
+                         prep_minutes=10, rating=4, veg_type="veg", spice_level=1))
+        self.db.commit()
+        result = shop.replace_cart_item_service(*args, "rice", "mild", True)
+        self.assertEqual((result["items"][0]["dish_id"], result["total"]), ("mild", 385))
+        with self.assertRaises(shop.CommerceError):
+            shop.place_order_service(*args, key)

@@ -20,6 +20,7 @@ from backend.app.services.commerce import (
     order_history_service,
     place_order_service,
     preview_order_service,
+    replace_cart_item_service,
     search_restaurants_service,
     track_order_service,
     update_cart_item_service,
@@ -149,3 +150,9 @@ def cancel_order(order_id: str) -> contracts.Order:
 def order_history() -> contracts.History:
     """List the user's recent orders."""
     return _run(lambda db, user: {"orders": order_history_service(db, user)})
+
+
+@mcp.tool()
+def replace_cart_item(dish_id: str, replacement_id: str, milder: bool = False) -> contracts.Cart:
+    """Swap a line for an eligible same-restaurant dish, keeping quantity. Set milder for less spice."""
+    return _run(lambda db, user: replace_cart_item_service(db, user, dish_id, replacement_id, milder))

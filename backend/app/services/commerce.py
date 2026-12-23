@@ -266,16 +266,7 @@ def invalidate_previews(db, uid):
     )
 
 
-def add_to_cart_service(
-    db: Session,
-    user: User,
-    dish_id: str,
-    quantity: int = 1,
-    extra_allergens: list[str] | None = None,
-) -> dict:
-    if quantity <= 0 or quantity > 20:
-        raise CommerceError("Quantity must be between 1 and 20.", "invalid_quantity")
-
+def eligible_dish(db, user, dish_id, extra_allergens=None):
     dish = db.get(Dish, dish_id)
     if not dish:
         raise CommerceError(f"Dish '{dish_id}' not found.", "not_found", 404)
@@ -287,7 +278,6 @@ def add_to_cart_service(
             "restaurant_closed",
         )
 
-    cart = get_or_create_cart(db, user.id)
     budget, diet, blocked = limits(db, user)
     if rest.city.casefold() != user.city.casefold():
         raise CommerceError("Outside delivery city.", "wrong_city")
@@ -306,6 +296,43 @@ def add_to_cart_service(
             "allergen_violation",
         )
 
+    return dish, budget
+
+
+def replace_cart_item_service(db, user, dish_id, replacement_id, milder=False):
+    """Replace in place under the same user lock. Never commit a partial swap."""
+    cart = get_or_create_cart(db, user.id)
+    line = next((item for item in cart.items if item.dish_id == dish_id), None)
+    if not line:
+        raise CommerceError("Choose a dish already in your cart.", "not_in_cart")
+    dish, budget = eligible_dish(db, user, replacement_id)
+    if dish.restaurant_id != cart.restaurant_id:
+        raise CommerceError("Choose a dish at the same restaurant.", "restaurant_conflict")
+    if any(item.dish_id == replacement_id for item in cart.items):
+        raise CommerceError("That dish is already in your cart.", "duplicate_item")
+    if milder and dish.spice_level >= line.dish.spice_level:
+        raise CommerceError("Choose a less spicy dish.", "not_milder")
+    total = serialize_cart(db, user, cart)["total"]
+    check_budget(total + line.quantity * (dish.price - line.dish.price), budget)
+    line.dish = dish
+    invalidate_previews(db, user.id)
+    db.commit()
+    db.refresh(cart)
+    return serialize_cart(db, user, cart)
+
+
+def add_to_cart_service(
+    db: Session,
+    user: User,
+    dish_id: str,
+    quantity: int = 1,
+    extra_allergens: list[str] | None = None,
+) -> dict:
+    if quantity <= 0 or quantity > 20:
+        raise CommerceError("Quantity must be between 1 and 20.", "invalid_quantity")
+
+    cart = get_or_create_cart(db, user.id)
+    dish, budget = eligible_dish(db, user, dish_id, extra_allergens)
     if cart.restaurant_id and cart.restaurant_id != dish.restaurant_id and cart.items:
         raise CommerceError(
             "Cart already contains items from another restaurant. Clear the cart first before switching restaurants.",
