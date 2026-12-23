@@ -1,3 +1,4 @@
+import logging
 import asyncio
 import json
 
@@ -125,9 +126,13 @@ def place_order(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return _handle(
-        lambda: place_order_service(db, user, payload.confirmation_id, payload.confirm_high_value)
-    )
+    try:
+        return place_order_service(db, user, payload.confirmation_id, payload.confirm_high_value)
+    except CommerceError as exc:
+        if exc.code == "high_value_confirmation_required":
+            return {"second_approval_required": True}
+        raise HTTPException(status_code=exc.status_code,
+                            detail={"code": exc.code, "message": exc.message}) from exc
 
 
 @router.get("/orders")
@@ -188,5 +193,5 @@ async def run_order_simulator():
                     )
                 if active:
                     db.commit()
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.error("Order simulation failed: %s", type(exc).__name__)

@@ -90,6 +90,8 @@ export default function App() {
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [cart, setCart] = useState<Cart | null>(null)
+  const [secondApproval, setSecondApproval] = useState(false)
+  const [placing, setPlacing] = useState(false)
   const [previewConfId, setPreviewConfId] = useState<string | null>(null)
   const [cartNotice, setCartNotice] = useState('')
 
@@ -204,6 +206,7 @@ export default function App() {
   async function sendMessage(text: string) {
     const clean = text.trim()
     if (!clean || sending) return
+    setPreviewConfId(null)
     setInput('')
     setSending(true)
     const tools: ToolCall[] = []
@@ -264,14 +267,16 @@ export default function App() {
   async function handlePreview() {
     setCartNotice('')
     try {
-      const res = await apiFetch<{ confirmation_id: string; requires_high_value_confirm: boolean }>(
+      const res = await apiFetch<{ confirmation_id: string; requires_high_value_confirm: boolean; cart: Cart }>(
         '/api/orders/preview',
         { method: 'POST' }
       )
+      setSecondApproval(false)
+      setCart(res.cart)
       setPreviewConfId(res.confirmation_id)
       setCartNotice(
         res.requires_high_value_confirm
-          ? 'Above ₹2,000 — click Confirm & Place Order to double-confirm.'
+          ? 'Above ₹2,000. Two separate confirmations are required.'
           : 'Preview ready. Click Confirm & Place Order.'
       )
     } catch (err) {
@@ -280,22 +285,31 @@ export default function App() {
   }
 
   async function handlePlaceOrder() {
-    if (!previewConfId) return
+    if (!previewConfId || placing) return
+    setPlacing(true)
     setCartNotice('')
     try {
-      const ord = await apiFetch<Order>('/api/orders', {
+      const ord = await apiFetch<Order | { second_approval_required: true }>('/api/orders', {
         method: 'POST',
         body: JSON.stringify({
           confirmation_id: previewConfId,
-          confirm_high_value: Boolean(cart?.requires_high_value_confirm),
+          confirm_high_value: secondApproval,
         }),
       })
+      if ('second_approval_required' in ord) {
+        setSecondApproval(true)
+        setCartNotice(`Confirm again to place this ₹${cart?.total} order.`)
+        return
+      }
       setPreviewConfId(null)
       setCart(await apiFetch<Cart>('/api/cart'))
       setOrders((o) => [ord, ...o])
       setTab('orders')
     } catch (err) {
+      setPreviewConfId(null)
       setCartNotice(err instanceof Error ? err.message : 'Order failed')
+    } finally {
+      setPlacing(false)
     }
   }
 
@@ -786,8 +800,8 @@ export default function App() {
                     Preview order →
                   </button>
                 ) : (
-                  <button className="btn-primary" style={{ width: '100%' }} onClick={handlePlaceOrder}>
-                    Confirm &amp; place order →
+                  <button className="btn-primary" style={{ width: '100%' }} disabled={placing} onClick={handlePlaceOrder}>
+                    {secondApproval ? 'Confirm again & place order →' : cart.requires_high_value_confirm ? 'Confirm total →' : 'Confirm & place order →'}
                   </button>
                 )}
                 {cartNotice && <div className="muted" style={{ marginTop: 8 }}>{cartNotice}</div>}
