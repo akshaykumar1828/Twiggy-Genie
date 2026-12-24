@@ -63,14 +63,16 @@ def recent_dialogue(db, uid):
     return data.get("dialogue", [])
 
 
-def save_dialogue(db, uid, message, answer, search=None):
+def save_dialogue(db, uid, message, answer, search=None, *, menu=None):
     lock_user(db, uid)
     state = db.get(CheckoutState, uid)
     if state:
         turns = recent_dialogue(db, uid)
         turns.append({"request": message[:400], "response": answer[:400]})
         previous = state.constraints.get("search") if len(turns) > 1 else None
-        state.constraints = dict(state.constraints, dialogue=turns[-4:], last_turn=time.time(),
+        previous_menu = state.constraints.get("menu") if len(turns) > 1 else None
+        state.constraints = dict(state.constraints, menu=menu if menu is not None else previous_menu,
+                                 dialogue=turns[-4:], last_turn=time.time(),
                                  search=search if search is not None else previous)
         db.commit()
 
@@ -80,5 +82,5 @@ def reset_dialogue(db, uid):
     state = db.get(CheckoutState, uid)
     if state:
         state.constraints = {k: v for k, v in state.constraints.items()
-                             if k not in ("dialogue", "last_turn", "search")}
+                             if k not in ("dialogue", "last_turn", "search", "menu")}
         db.commit()

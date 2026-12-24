@@ -4,7 +4,10 @@ import json
 import re
 import time
 from collections import OrderedDict
-from typing import TypedDict
+from typing import Literal, TypedDict
+from pydantic import BaseModel, ConfigDict, Field
+from backend.app.models import CheckoutState
+from backend.app.services.commerce import DELIVERY
 
 from groq import RateLimitError, APIConnectionError
 from genie.suggestions import discover, rank, search_slots, ACTION
@@ -31,6 +34,88 @@ Never claim to place or cancel orders. Checkout is handled separately. For cance
 For swaps use get_menu then replace_cart_item. Preserve quantity. Reply in the user’s language. Never invent IDs or prices.
 Nonveg permits vegetarian meals. Only require meat if explicitly requested.
 Never suggest a dish without a search result. Ask at most one question, using known preferences."""
+
+
+class MenuChoice(BaseModel):
+    """Resolve references to visible recommendations. Positions start at 1.
+    For a comparison use metric, for a numbered selection use position.
+    Use add only for an explicit cart request. Never guess a missing selection.
+    Use alternatives for more results from the same search.
+    """
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation: Literal["compare", "inspect", "add", "alternatives", "clarify"]
+    position: int | None = Field(default=None, ge=1)
+    metric: Literal["price", "eta_minutes", "rating", "spice_level"] | None = None
+    direction: Literal["min", "max"] | None = None
+    quantity: int = Field(default=1, ge=1, le=20)
+
+
+def menu_memory(cards, arguments, previous=None):
+    if not cards:
+        return {}
+    seen = list((previous or {}).get("seen", []))
+    for card in cards:
+        if card["id"] not in seen:
+            seen.append(card["id"])
+    return {"cards": list(cards), "filters": arguments, "seen": seen}
+
+
+async def handle_choice(args, memory, cart, budget, call, preview, cards):
+    from pydantic import ValidationError
+
+    try:
+        intent = MenuChoice.model_validate(args)
+    except ValidationError:
+        return "Which option number did you mean?"
+    shown = memory["cards"]
+    if intent.operation == "alternatives":
+        filters = dict(memory["filters"])
+        filters.update(limit=50, open_only=True, max_price=max(0, budget - DELIVERY - cart["subtotal"]))
+        result = await call("search_restaurants", filters)
+        seen = set(memory["seen"])
+        for venue in result["restaurants"]:
+            venue["matching_dishes"] = [d for d in venue["matching_dishes"] if d["id"] not in seen]
+        cards.extend(rank(result, cart, budget))
+        if not cards:
+            return "I didn't find other matches in these results. Which filter should I change?"
+        return "Here are more options with the same filters. Which would you like?"
+
+    if intent.operation == "clarify" or bool(intent.position) == bool(intent.metric):
+        return "Which option number did you mean?"
+    if intent.position:
+        if intent.position > len(shown):
+            return f"I showed {len(shown)} options. Which number did you mean?"
+        indices = [intent.position - 1]
+    else:
+        if not intent.direction:
+            return "Do you want the highest or lowest value?"
+        metric = intent.metric
+        extreme = min if intent.direction == "min" else max
+        value = extreme(d[metric] for d in shown)
+        indices = [i for i, dish in enumerate(shown) if dish[metric] == value]
+
+    def describe(i):
+        d = shown[i]
+        return (f"#{i + 1} **{d['name']}** at {d['restaurant']} · ₹{d['price']} · "
+                f"{d['eta_minutes']} min · rating {d['rating']}/5 · spice {d['spice_level']}/5")
+
+    if len(indices) > 1:
+        return "These options tie. Which number do you prefer?\n" + "\n".join(map(describe, indices))
+    index = indices[0]
+    if intent.operation != "add":
+        return describe(index)
+
+    # Derive the ID from the displayed list. Recheck eligibility and current price via MCP.
+    selected = shown[index]
+    fresh = await call("search_restaurants", {**memory["filters"], "open_only": True})
+    current = next((d for r in fresh["restaurants"] if r["is_open"]
+                    for d in r["matching_dishes"] if d["id"] == selected["id"]), None)
+    if not current or current["price"] != selected["price"]:
+        return "That option changed or is unavailable. Please refresh your search."
+    if cart["subtotal"] + current["price"] * intent.quantity + DELIVERY > budget:
+        return "That quantity exceeds your budget including delivery. Your cart is unchanged."
+    await call("add_to_cart", {"dish_id": selected["id"], "quantity": intent.quantity})
+    return await preview()
 
 
 class Turn(TypedDict):
@@ -84,7 +169,7 @@ async def invoke(model, messages):
             await asyncio.sleep(delay)
 
 
-def graph_for(model, call, preview, milder=False, browsing=False):
+def graph_for(model, call, preview, milder=False, browsing=False, choose=None):
     seen = set()
 
     async def plan(state):
@@ -99,6 +184,8 @@ def graph_for(model, call, preview, milder=False, browsing=False):
     async def execute(state):
         action = state["messages"][-1].tool_calls[0]
         name, args = action["name"], action["args"]
+        if choose and name == "MenuChoice":
+            return {"answer": await choose(args)}
         if name not in READ | EDIT or args.get("include_restricted"):
             return {"answer": "Please use the cart or Orders panel for that action."}
         if browsing and name in EDIT:
@@ -133,14 +220,17 @@ def graph_for(model, call, preview, milder=False, browsing=False):
 
 async def respond(session, uid, city, message, trace, cards):
     last_search = None
+    search_args = {}
+    used_choice = False
 
     async def call(name, args):
-        nonlocal last_search
+        nonlocal last_search, search_args
         await trace({"tool": name, "args": {} if name == "place_order" else args})
         result = await session.call_tool(name, args)
         if result.isError:
             raise Refused(result.content[0].text)
         if name == "search_restaurants":
+            search_args = dict(args)
             last_search = result.structuredContent
         return result.structuredContent
 
@@ -175,6 +265,7 @@ async def respond(session, uid, city, message, trace, cards):
     with SessionLocal() as db:
         budget, diet, allergens = remember(db, uid, message)
         history = recent_dialogue(db, uid)
+        memory = db.get(CheckoutState, uid).constraints.get("menu") if history else None
         # Resolve a simple named add with the same strict matcher used for browsing.
         named_add = re.fullmatch(r"(?:please )?(?:add|order) (.+?)(?: to (?:my |the )?cart)?[.!]?", text)
         request = named_add[1] if named_add else text
@@ -205,7 +296,7 @@ async def respond(session, uid, city, message, trace, cards):
         summary = "; ".join(f"{i}. {d['name']} at {d['restaurant']} ({d['id']})"
                             for i, d in enumerate(cards, 1))
         with SessionLocal() as db:
-            save_dialogue(db, uid, message, summary or answer, fields)
+            save_dialogue(db, uid, message, summary or answer, fields, menu=menu_memory(cards, search_args))
         return answer
     if not settings.groq_api_key:
         return await local_order(text, cart, budget, call, preview)
@@ -214,20 +305,51 @@ async def respond(session, uid, city, message, trace, cards):
     tools = [{"type": "function", "function": {
         "name": tool.name, "description": tool.description, "parameters": tool.inputSchema,
     }} for tool in (await session.list_tools()).tools if tool.name in READ | EDIT]
+    async def choose(args):
+        nonlocal used_choice
+        used_choice = True
+        return await handle_choice(args, memory, cart, budget, call, preview, cards)
+
+    prompt = SYSTEM
+    if memory:
+        tools = [tool for tool in tools if tool["function"]["name"] != "add_to_cart"]
+        tools.append({"type": "function", "function": {
+            "name": "MenuChoice", "description": MenuChoice.__doc__,
+            "parameters": MenuChoice.model_json_schema(),
+        }})
+        prompt += """
+For references to displayed choices always call MenuChoice. Never pass a dish ID.
+Resolve ordinals from displayed order. Compare using the requested metric and direction.
+An information request or a bare position means inspect, never add. For ambiguous references
+or negations use clarify. For new searches use search_restaurants. Do not assume a choice."""
     model = ChatGroq(api_key=settings.groq_api_key, model=settings.groq_model,
                      temperature=0, timeout=15, max_retries=0).bind_tools(tools)
     context = dict(city=city, budget=budget, diet=diet, allergens=sorted(allergens),
                    cart=cart, recent_dialogue=history)
-    messages = [SystemMessage(content=SYSTEM), HumanMessage(content=json.dumps(context)),
+    if memory:
+        context["displayed"] = [
+            dict(position=i, name=d["name"], restaurant=d["restaurant"])
+            for i, d in enumerate(memory["cards"], 1)
+        ]
+    messages = [SystemMessage(content=prompt), HumanMessage(content=json.dumps(context)),
                 HumanMessage(content=message)]
     try:
-        result = await graph_for(model, call, preview, bool(LESS.search(text)), browsing).ainvoke(
+        result = await graph_for(model, call, preview, bool(LESS.search(text)), browsing,
+                                 choose if memory else None).ainvoke(
             {"messages": messages, "steps": 0, "answer": ""})
     except (RateLimitError, APIConnectionError):
         # Never replay an edit or interpret a failed conversation as a new purchase.
         if last_search is None:
             return "Genie is busy. You can search by dish or meal, or use Browse."
         result = {"answer": "Genie is busy. Here are the matching menu results."}
+    if used_choice:
+        with SessionLocal() as db:
+            updated = menu_memory(cards, search_args, memory) if cards else memory
+            if uid in PENDING:
+                updated = {}
+            save_dialogue(db, uid, message, "Cart preview" if uid in PENDING else result["answer"],
+                          menu=updated)
+        return result["answer"]
     if last_search is not None and uid not in PENDING:
         cards.extend(rank(last_search, cart, budget))
         if not cards:
@@ -239,7 +361,8 @@ async def respond(session, uid, city, message, trace, cards):
     if uid not in PENDING:
         with SessionLocal() as db:
             summary = "; ".join(f"{d['name']} ({d['id']})" for d in cards)
-            save_dialogue(db, uid, message, summary or result["answer"])
+            save_dialogue(db, uid, message, summary or result["answer"],
+                          menu=menu_memory(cards, search_args) if last_search is not None else None)
     return result["answer"]
 
 
