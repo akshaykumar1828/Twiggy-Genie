@@ -85,21 +85,123 @@ def rank(result, cart, budget):
     return options[:3]
 
 
-async def discover(fields, cart, budget, call, cards):
-    result = await call("search_restaurants", {
-        **fields, "limit": 30, "max_price": max(0, budget - DELIVERY - cart["subtotal"]),
-    })
-    cards.extend(rank(result, cart, budget))
-    target = " ".join(fields.get("dish_terms", [])) or fields.get("query") or "dishes"
-    constraints = []
+def describe_preferences(fields):
+    preferences = []
+
     if fields.get("cuisine"):
-        constraints.append(fields["cuisine"].title())
-    if "min_spice" in fields:
-        constraints.append(f"spice {fields['min_spice']}–{fields['max_spice']}/5")
-    if "max_eta" in fields:
-        constraints.append(f"within {fields['max_eta']} min")
-    note = " · ".join(constraints + [f"₹{budget} total budget"])
+        preferences.append(fields["cuisine"].title())
+
+    spice_range = (
+        fields.get("min_spice"),
+        fields.get("max_spice"),
+    )
+
+    spice_labels = {
+        (0, 2): "mild",
+        (2, 3): "medium-spicy",
+        (4, 5): "spicy",
+    }
+
+    if spice_range in spice_labels:
+        preferences.append(spice_labels[spice_range])
+
+    return " ".join(preferences)
+
+
+def build_recommendation(cards, fields, cart, budget):
+    dish = " ".join(fields.get("dish_terms", []))
+    meal = fields.get("query", "")
+    preferences = describe_preferences(fields)
+
+    target = " ".join(
+        part for part in [preferences, dish or meal] if part
+    ).strip()
+
+    if not target:
+        target = "food"
+
     if not cards:
-        return (f"No eligible match for **{target}** with your current filters and cart. "
-                "Would you like to try a different dish?")
-    return f"**{target.capitalize()}** · {note}\nEach pick fits with delivery. Which would you like?"
+        return (
+            f"No eligible match for **{target}** right now "
+            f"within your ₹{budget} budget and current preferences. "
+            "Would you like me to look for alternatives?"
+        )
+
+    best = cards[0]
+
+    fastest = min(cards, key=lambda item: item["eta_minutes"])
+    cheapest = min(cards, key=lambda item: item["price"])
+
+    total = cart["subtotal"] + best["price"] + DELIVERY
+
+    if len(cards) == 1:
+        return (
+            f"I found one matching option for **{target}**.\n\n"
+            f"**{best['name']}** from {best['restaurant']} "
+            f"is rated {best['rating']}/5 and should arrive "
+            f"in about {best['eta_minutes']} minutes.\n\n"
+            f"Your cart total would be **₹{total}**, "
+            "including delivery.\n\n"
+            "Would you like to add it to your cart?"
+        )
+
+    response = [
+        f"I found {len(cards)} options for **{target}** "
+        f"within your ₹{budget} budget.",
+        (
+            f"My recommendation is **{best['name']}** "
+            f"from {best['restaurant']}. "
+            f"It's rated {best['rating']}/5, with an estimated "
+            f"delivery time of {best['eta_minutes']} minutes."
+        ),
+    ]
+
+    if fastest["id"] != best["id"]:
+        difference = best["eta_minutes"] - fastest["eta_minutes"]
+
+        if difference >= 5:
+            response.append(
+                f"If you're in a hurry, **{fastest['name']}** "
+                f"from {fastest['restaurant']} could arrive "
+                f"{difference} minutes sooner."
+            )
+
+    if cheapest["id"] != best["id"]:
+        savings = best["price"] - cheapest["price"]
+
+        if savings > 0:
+            response.append(
+                f"For a more affordable option, "
+                f"**{cheapest['name']}** saves you ₹{savings}."
+            )
+
+    response.append("Which one would you like to add?")
+
+    return "\n\n".join(response)
+
+
+async def discover(fields, cart, budget, call, cards):
+    remaining_budget = max(
+        0,
+        budget - DELIVERY - cart["subtotal"],
+    )
+
+    if remaining_budget <= 0:
+        return (
+            "Your current budget doesn't leave enough room "
+            "for another dish including delivery. "
+            "Would you like to review your cart?"
+        )
+
+    result = await call(
+        "search_restaurants",
+        {
+            **fields,
+            "limit": 30,
+            "max_price": remaining_budget,
+        },
+    )
+
+    cards.extend(rank(result, cart, budget))
+
+    return build_recommendation(cards, fields, cart, budget)
