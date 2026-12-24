@@ -50,6 +50,72 @@ class MenuChoice(BaseModel):
     quantity: int = Field(default=1, ge=1, le=20)
 
 
+def nearby_options(result, terms, cart, budget):
+    """Rank similar names within the eligible menu. Never swap items automatically."""
+    candidates = []
+    requested = set(terms)
+    for venue in result["restaurants"]:
+        if not venue["is_open"] or (cart["items"] and venue["id"] != cart["restaurant_id"]):
+            continue
+        for dish in venue["matching_dishes"]:
+            if cart["subtotal"] + DELIVERY + dish["price"] > budget:
+                continue
+            words = set(re.findall(r"\w+", dish["name"].casefold()))
+            overlap = requested & words
+            if terms[-1] not in overlap or requested <= words:
+                continue
+            similarity = len(overlap) / len(requested | words)
+            candidates.append((similarity, dict(dish, restaurant=venue["name"])))
+    candidates.sort(key=lambda pair: (-pair[0], -pair[1]["rating"], pair[1]["eta_minutes"],
+                                      pair[1]["price"], pair[1]["id"]))
+    return [d for _, d in candidates[:3]]
+
+
+async def offer_related(fields, cart, budget, call):
+    terms = fields.get("dish_terms", [])
+    if len(terms) < 2 or cart["subtotal"] + DELIVERY >= budget:
+        return None
+    # Keep the final dish-name token as the anchor. All non-name constraints stay intact.
+    filters = dict(fields, dish_terms=terms[-1:], limit=50, open_only=True,
+                   max_price=budget - DELIVERY - cart["subtotal"])
+    options = nearby_options(await call("search_restaurants", filters), terms, cart, budget)
+    if not options:
+        return None
+    return {"filters": filters, "terms": terms, "ids": [d["id"] for d in options],
+            "example": options[0]["name"]}
+
+
+def consume_offer(uid):
+    # An offer lasts for the next turn only. It is never a checkout approval.
+    with SessionLocal() as db:
+        state = db.get(CheckoutState, uid, with_for_update=True)
+        if not state or not (state.constraints.get("menu") or {}).get("offer"):
+            return None
+        offer = state.constraints["menu"]["offer"] if recent_dialogue(db, uid) else None
+        state.constraints = dict(state.constraints, menu={})
+        db.commit()
+        return offer
+
+
+async def show_related(offer, uid, message, call, cards):
+    with SessionLocal() as db:
+        budget, _, _ = remember(db, uid, message)
+    cart = await call("view_cart", {})
+    filters = offer["filters"]
+    result = await call("search_restaurants", filters)
+    options = nearby_options(result, offer["terms"], cart, budget)
+    current = {d["id"]: d for d in options}
+    cards.extend(current[key] for key in offer["ids"] if key in current)
+    if not cards:
+        return "Those alternatives are no longer available under your filters. What else should I check?"
+    summary = "; ".join(f"{i}. {d['name']} at {d['restaurant']}" for i, d in enumerate(cards, 1))
+    with SessionLocal() as db:
+        active = {k: v for k, v in filters.items() if k not in {"max_price", "limit", "open_only"}}
+        save_dialogue(db, uid, message, summary, active, menu=menu_memory(cards, filters))
+    return (f"Alternatives to **{' '.join(offer['terms'])}** with your other filters applied. "
+            "Which would you like to add?")
+
+
 def menu_memory(cards, arguments, previous=None):
     if not cards:
         return {}
@@ -244,6 +310,15 @@ async def respond(session, uid, city, message, trace, cards):
 
     pending = PENDING.pop(uid, None)
     text = message.strip().casefold()
+    offer = consume_offer(uid)
+    if offer and not pending:
+        if text in {"no", "nahi", "stop"}:
+            return "Okay, I’ll leave your cart unchanged."
+        if text in {"yes", "yes please", "haan", "han"} or re.fullmatch(
+            r"(?:(?:show|suggest|list)(?: me)? )?(?:other |more |similar )?(?:alternatives?|options|choices|them)(?: please)?[.!?]*",
+            text,
+        ):
+            return await show_related(offer, uid, message, call, cards)
     if text in {"no", "nahi", "stop"}:
         return "Checkout stopped. Your cart is unchanged."
     if text in {"yes", "yes please", "haan", "han", "haan confirm karo", "confirm"}:
@@ -282,6 +357,16 @@ async def respond(session, uid, city, message, trace, cards):
     browsing = not ACTION.search(text) and not re.search(r"\b(?:choose|select|take|pick|one|first|second|third)\b", text)
     if fields:
         answer = await discover(fields, cart, budget, call, cards)
+        if not cards:
+            related = await offer_related(fields, cart, budget, call)
+            if related:
+                name = " ".join(related["terms"])
+                answer = (f"No eligible match for **{name}** with your current filters. "
+                          f"I found a related option, **{related['example']}**. "
+                          "Would you like to see alternatives?")
+                with SessionLocal() as db:
+                    save_dialogue(db, uid, message, answer, fields, menu={"offer": related})
+                return answer
         if named_add and fields.get("dish_terms") and len(cards) == 1:
             await call("add_to_cart", {"dish_id": cards[0]["id"], "quantity": 1})
             cards.clear()
