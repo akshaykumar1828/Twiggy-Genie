@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session, joinedload
@@ -73,6 +74,7 @@ def search_restaurants_service(
     open_only: bool = True,
     extra_allergens: list[str] | None = None,
     limit: int = 10,
+    dish_terms: list[str] | None = None,
 ) -> dict:
     target_city = (city or user.city).strip()
     budget, diet, blocked_allergens = limits(db, user)
@@ -92,6 +94,7 @@ def search_restaurants_service(
         "spicy", "hot", "mild", "veg", "vegetarian", "nonveg", "jain",
         "eggetarian", "cheap", "fast", "quick", "healthy", "food", "dish", "something",
     }
+    required = {word for term in dish_terms or [] for word in re.findall(r"\w+", term.casefold())}
     raw_q = query.strip().lower() if query else ""
     meal_terms = {
         "breakfast": ("dosa", "idli", "poha", "upma", "paratha", "uttapam", "omelette", "vada", "puri"),
@@ -101,8 +104,11 @@ def search_restaurants_service(
     q_text = "" if raw_q in _FILTER_WORDS else raw_q
 
     results = []
+    by_venue = {r.id: [] for r in restaurants}
+    for dish in db.query(Dish).filter(Dish.restaurant_id.in_(list(by_venue))):
+        by_venue[dish.restaurant_id].append(dish)
     for rest in restaurants:
-        dishes = db.query(Dish).filter(Dish.restaurant_id == rest.id).all()
+        dishes = by_venue[rest.id]
         matched_dishes = []
         for d in dishes:
             if not is_dish_diet_allowed(diet, d.veg_type, d.jain_friendly):
@@ -118,8 +124,10 @@ def search_restaurants_service(
             eta = estimate_eta_minutes(d.prep_minutes, user.lat, user.lng, rest.lat, rest.lng)
             if max_eta is not None and eta > max_eta:
                 continue
+            if required and not required.issubset(re.findall(r"\w+", d.name.casefold())):
+                continue
             if meal_terms:
-                if not any(term in d.name.lower() for term in meal_terms):
+                if not any(term.strip() in d.name.casefold().split() for term in meal_terms):
                     continue
             elif q_text and q_text not in d.name.lower() and q_text not in rest.name.lower() and q_text not in rest.cuisine.lower():
                 continue
