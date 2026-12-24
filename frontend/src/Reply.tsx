@@ -42,9 +42,9 @@ export function Pick({ dish, disabled, add }: {
   return <div className="menu-pick">
     <div>
       <strong>{dish.name} · ₹{dish.price}</strong>
-      <div>{dish.restaurant} · {dish.veg_type}</div>
+      <div>{dish.restaurant} · {dish.veg_type === 'nonveg' ? 'non-veg' : dish.veg_type}</div>
       <small>★ {dish.rating} · {dish.eta_minutes} min · Spice {dish.spice_level}/5</small>
-      {dish.allergens.length > 0 && <div>Contains {dish.allergens.join(', ')}</div>}
+      {dish.allergens.length > 0 && <div>Contains {dish.allergens.join(', ').replaceAll('_', ' ')}</div>}
     </div>
     <button type="button" className="prompt-chip" disabled={disabled}
       aria-label={'Add ' + dish.name} onClick={() => add(dish.id)}>+ Add</button>
