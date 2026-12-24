@@ -93,6 +93,11 @@ def search_restaurants_service(
         "eggetarian", "cheap", "fast", "quick", "healthy", "food", "dish", "something",
     }
     raw_q = query.strip().lower() if query else ""
+    meal_terms = {
+        "breakfast": ("dosa", "idli", "poha", "upma", "paratha", "uttapam", "omelette", "vada", "puri"),
+        "lunch": ("rice", "thali", "biryani", "curry", "roti", "dal ", "rajma"),
+        "dinner": ("biryani", "curry", "thali", "paneer", "rice", "noodles", "pizza"),
+    }.get(raw_q)
     q_text = "" if raw_q in _FILTER_WORDS else raw_q
 
     results = []
@@ -113,7 +118,10 @@ def search_restaurants_service(
             eta = estimate_eta_minutes(d.prep_minutes, user.lat, user.lng, rest.lat, rest.lng)
             if max_eta is not None and eta > max_eta:
                 continue
-            if q_text and q_text not in d.name.lower() and q_text not in rest.name.lower() and q_text not in rest.cuisine.lower():
+            if meal_terms:
+                if not any(term in d.name.lower() for term in meal_terms):
+                    continue
+            elif q_text and q_text not in d.name.lower() and q_text not in rest.name.lower() and q_text not in rest.cuisine.lower():
                 continue
             matched_dishes.append(
                 {
