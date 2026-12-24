@@ -247,7 +247,7 @@ export default function App() {
 
   async function sendMessage(text: string) {
     const clean = text.trim()
-    if (!clean || sending) return
+    if (!clean || sending || adding) return
     setPreviewConfId(null)
     setInput('')
     setSending(true)
@@ -291,7 +291,8 @@ export default function App() {
   const [adding, setAdding] = useState(false)
 
   async function addDish(dishId: string) {
-    if (adding || sending) return
+    if (adding || sending || placing) return
+    const session = getToken()
     setAdding(true)
     setCartNotice('')
     setPreviewConfId(null)
@@ -300,9 +301,17 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ dish_id: dishId, quantity: 1 }),
       })
+      if (session !== getToken()) return
       setCart(updated)
+      setSecondApproval(false)
+      if (tab === 'genie') {
+        const item = updated.items.find(line => line.dish_id === dishId)
+        if (item) setMessages(previous => [...previous, {
+          role: 'bot', text: `Added ${item.name}. Cart total ₹${updated.total} including delivery. Type preview to review.`,
+        }])
+      }
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Cannot add dish')
+      if (session === getToken()) alert(err instanceof Error ? err.message : 'Cannot add dish')
     } finally {
       setAdding(false)
     }
@@ -617,7 +626,7 @@ export default function App() {
                     <div key={i} className={`bubble ${m.role}`}>
                       {m.role === 'bot' ? <Reply text={m.text} /> : <div>{m.text}</div>}
                       {m.suggestions?.map(d => <Pick key={d.id} dish={d} add={addDish}
-                        disabled={adding || sending || i !== messages.length - 1} />)}
+                        disabled={adding || sending || placing} />)}
                       {m.tools && m.tools.length > 0 && (
                         <details className="tool-trace">
                           <summary>Tool calls ({m.tools.length})</summary>
@@ -650,7 +659,7 @@ export default function App() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                 />
-                <button type="submit" className="send-btn" disabled={sending || !input.trim()} aria-label="Send">
+                <button type="submit" className="send-btn" disabled={adding || sending || !input.trim()} aria-label="Send">
                   ↑
                 </button>
               </form>
@@ -893,7 +902,7 @@ export default function App() {
               {DIET_LABELS[user.diet]} · {user.default_budget ? `₹${user.default_budget} budget` : 'No budget set'}
             </div>
             <div className="muted" style={{ marginBottom: 10 }}>
-              {user.allergens.length > 0 ? `Excluding: ${user.allergens.join(', ')}` : 'No allergens selected'}
+              {user.allergens.length > 0 ? `Excluding: ${user.allergens.join(', ').replaceAll('_', ' ')}` : 'No allergens selected'}
             </div>
             <div className="muted" style={{ marginBottom: 12 }}>
               Checks use menu labels. Kitchen cross-contact is unknown.

@@ -78,12 +78,13 @@ def search_restaurants(
     open_only: bool = True,
     extra_allergens: list[str] | None = None,
     limit: Annotated[int, Field(ge=1, le=50)] = 10,
+    dish_terms: Annotated[list[str], Field(max_length=16)] | None = None,
 ) -> contracts.Search:
-    """Search eligible open restaurants and dishes filtered by the user's diet, allergens, price, spice, and ETA."""
+    """Search eligible open restaurants and dishes filtered by the user's diet, allergens, price, spice, and ETA. All dish_terms must occur in the dish name."""
     return _run(
         lambda db, user: search_restaurants_service(
             db, user, query, cuisine, city, max_price, max_eta,
-            min_rating, min_spice, max_spice, open_only, extra_allergens, limit
+            min_rating, min_spice, max_spice, open_only, extra_allergens, limit, dish_terms
         )
     )
 
