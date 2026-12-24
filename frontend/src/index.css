@@ -647,3 +647,29 @@ input::placeholder { color: #a89f96; }
 .delivery-strip strong { text-transform: capitalize; }
 .bubble { overflow-wrap: anywhere; }
 .tool-trace pre { white-space: pre-wrap; }
+
+.genie-card, .chat-composer input, .app-container > * { min-width: 0; }
+.chat-stream { max-height: clamp(320px, 56dvh, 690px); overscroll-behavior: contain; }
+.bubble { flex: none; min-width: 0; }
+.reply { white-space: normal; }
+.reply-table { overflow-x: auto; margin: 10px 0; border-radius: 10px; background: white; }
+.reply-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.reply-table th, .reply-table td {
+  text-align: left; padding: 8px; border-bottom: 1px solid var(--border);
+  overflow-wrap: normal; vertical-align: top;
+}
+.reply-table th { background: #f9e9da; white-space: nowrap; }
+.menu-pick {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 8px; padding: 12px; border: 1px solid var(--border);
+  border-radius: 12px; background: white; font-size: 13px;
+}
+.menu-pick small { color: var(--muted); font-size: 12px; }
+.menu-pick button { flex: none; white-space: nowrap; }
+.menu-pick button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 640px) {
+  .genie-card { padding: 14px; min-height: 0; }
+  .bubble { max-width: 96%; padding: 10px; }
+  .menu-pick { flex-wrap: wrap; gap: 6px; }
+  .chat-composer input { font-size: 16px; }
+}

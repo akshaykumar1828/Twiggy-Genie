@@ -33,6 +33,18 @@ export interface Cart {
   requires_high_value_confirm: boolean
 }
 
+export interface Suggestion {
+  id: string
+  name: string
+  restaurant: string
+  price: number
+  rating: number
+  eta_minutes: number
+  spice_level: number
+  veg_type: string
+  allergens: string[]
+}
+
 export interface ToolCall {
   tool: string
   args: Record<string, unknown>
@@ -90,7 +102,7 @@ export async function streamChat(
   handlers: {
     onTool: (tc: ToolCall) => void
     onCart: (cart: Cart) => void
-    onReply: (reply: string) => void
+    onReply: (reply: string, suggestions: Suggestion[]) => void
     onError: (msg: string) => void
     onDone: () => void
   }
@@ -128,7 +140,7 @@ export async function streamChat(
       const data = JSON.parse(dataMatch[1])
       if (ev === 'tool') handlers.onTool(data)
       else if (ev === 'cart') handlers.onCart(data)
-      else if (ev === 'reply') handlers.onReply(data.reply)
+      else if (ev === 'reply') handlers.onReply(data.reply, data.suggestions ?? [])
       else if (ev === 'error') handlers.onError(data.message)
       else if (ev === 'done') handlers.onDone()
     }

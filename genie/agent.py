@@ -5,6 +5,8 @@ import time
 from collections import OrderedDict
 from typing import TypedDict
 
+from groq import RateLimitError, APIConnectionError
+from genie.suggestions import discover
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
@@ -12,6 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from backend.app.config import get_settings
 from backend.app.database import SessionLocal
 from backend.app.services.constraints import remember, recent_dialogue, save_dialogue, reset_dialogue
+from backend.app.services.commerce import DELIVERY
 from genie.ordering import edit, local_order, LESS
 from genie.client import connect
 
@@ -60,9 +63,30 @@ def public_data(value):
     return value
 
 
+COOLDOWN_UNTIL = 0.0
+
+
+async def invoke(model, messages):
+    global COOLDOWN_UNTIL
+    for attempt in range(2):
+        try:
+            return await model.ainvoke(messages)
+        except RateLimitError as exc:
+            try:
+                delay = max(1.0, float(exc.response.headers.get("retry-after", "10")))
+            except ValueError:
+                delay = 10.0
+            COOLDOWN_UNTIL = max(COOLDOWN_UNTIL, time.monotonic() + delay)
+            if attempt or delay > 2:
+                raise
+            await asyncio.sleep(delay)
+
+
 def graph_for(model, call, preview, milder=False):
+    seen = set()
+
     async def plan(state):
-        response = await model.ainvoke(state["messages"])
+        response = await invoke(model, state["messages"])
         if response.invalid_tool_calls or len(response.tool_calls) > 1:
             return {"answer": "Which single dish or change should I start with?"}
         if not response.tool_calls:
@@ -77,7 +101,14 @@ def graph_for(model, call, preview, milder=False):
             return {"answer": "Please use the cart or Orders panel for that action."}
         if name == "replace_cart_item" and milder:
             args["milder"] = True
+        key = (name, json.dumps(args, sort_keys=True))
+        if key in seen:
+            return {"answer": "Which dish or restaurant should I check next?"}
+        seen.add(key)
         data = await call(name, args)
+        if name == "search_restaurants":
+            data = [{"restaurant": r["name"], "id": r["id"], "dishes": r["matching_dishes"][:2]}
+                    for r in data["restaurants"][:4]]
         if name in EDIT:
             return {"answer": await preview() if data["items"] else "Your cart is empty."}
         if state["steps"] >= 3:
@@ -94,12 +125,17 @@ def graph_for(model, call, preview, milder=False):
     return graph.compile()
 
 
-async def respond(session, uid, city, message, trace):
+async def respond(session, uid, city, message, trace, cards):
+    last_search = None
+
     async def call(name, args):
+        nonlocal last_search
         await trace({"tool": name, "args": {} if name == "place_order" else args})
         result = await session.call_tool(name, args)
         if result.isError:
             raise Refused(result.content[0].text)
+        if name == "search_restaurants":
+            last_search = result.structuredContent
         return result.structuredContent
 
     async def preview():
@@ -139,9 +175,19 @@ async def respond(session, uid, city, message, trace):
         return direct
     if text in {"something nice", "something", "kuch bhi", "order food"}:
         return "Which dish or cuisine would you like?"
+    picks = await discover(text, cart, budget, call, cards)
+    if picks:
+        if cards:
+            summary = "; ".join(f"{i}. {d['name']} at {d['restaurant']} ({d['id']})"
+                                for i, d in enumerate(cards, 1))
+            with SessionLocal() as db:
+                save_dialogue(db, uid, message, summary)
+        return picks
     settings = get_settings()
     if not settings.groq_api_key:
         return await local_order(text, cart, budget, call, preview)
+    if time.monotonic() < COOLDOWN_UNTIL:
+        return "Genie is cooling down. Try ‘show dosa’ or ‘breakfast’, or use Browse."
     tools = [{"type": "function", "function": {
         "name": tool.name, "description": tool.description, "parameters": tool.inputSchema,
     }} for tool in (await session.list_tools()).tools if tool.name in READ | EDIT]
@@ -151,8 +197,25 @@ async def respond(session, uid, city, message, trace):
                    cart=cart, recent_dialogue=history)
     messages = [SystemMessage(content=SYSTEM), HumanMessage(content=json.dumps(context)),
                 HumanMessage(content=message)]
-    result = await graph_for(model, call, preview, bool(LESS.search(text))).ainvoke(
-        {"messages": messages, "steps": 0, "answer": ""})
+    try:
+        result = await graph_for(model, call, preview, bool(LESS.search(text))).ainvoke(
+            {"messages": messages, "steps": 0, "answer": ""})
+    except (RateLimitError, APIConnectionError):
+        # Never replay an edit or interpret a failed conversation as a new purchase.
+        if last_search:
+            for venue in last_search["restaurants"]:
+                if not venue["is_open"] or (cart["items"] and venue["id"] != cart["restaurant_id"]):
+                    continue
+                for dish in venue["matching_dishes"]:
+                    if cart["subtotal"] + dish["price"] + DELIVERY <= budget:
+                        cards.append(dict(dish, restaurant=venue["name"]))
+                    if len(cards) == 3:
+                        break
+                if len(cards) == 3:
+                    break
+            if cards:
+                return "Genie is busy. Here are the last menu results. Check your filters before adding."
+        return "Genie is busy. Try ‘show dosa’ or ‘breakfast’ for menu picks, or use Browse."
     if uid not in PENDING:
         with SessionLocal() as db:
             save_dialogue(db, uid, message, result["answer"])
@@ -162,8 +225,9 @@ async def respond(session, uid, city, message, trace):
 async def run_genie(app, uid, city, token, message, trace):
     async with LOCKS[hash(uid) % len(LOCKS)], asyncio.timeout(80):
         async with connect(app, token) as session:
+            cards = []
             try:
-                answer = await respond(session, uid, city, message, trace)
+                answer = await respond(session, uid, city, message, trace, cards)
             except Refused as exc:
                 reason = str(exc)
                 answer = next((msg for code, msg in {
@@ -175,4 +239,4 @@ async def run_genie(app, uid, city, token, message, trace):
             cart = await session.call_tool("view_cart", {})
             if cart.isError:
                 raise RuntimeError("Cart unavailable")
-            return {"reply": answer, "cart": cart.structuredContent}
+            return {"reply": answer, "suggestions": cards, "cart": cart.structuredContent}

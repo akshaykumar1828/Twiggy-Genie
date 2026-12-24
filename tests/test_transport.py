@@ -27,6 +27,42 @@ class ProtocolTests(unittest.TestCase):
             client.portal.call(self.exercise, token)
             self.check_consent(client)
             self.check_local_flow(client, token)
+            self.check_discovery(client)
+
+    def check_discovery(self, client):
+        import httpx
+        from groq import RateLimitError
+
+        with SessionLocal() as db:
+            db.add(Dish(id="dosa", restaurant_id="demo", name="Plain dosa", price=150,
+                        veg_type="veg", prep_minutes=10, rating=4, spice_level=1))
+            db.commit()
+        token = client.post("/api/eval/token", json={"budget": 200}).json()["token"]
+        headers = {"Authorization": "Bearer " + token}
+        def ask(text):
+            return client.post("/api/chat", json={"message": text}, headers=headers).json()
+
+        with patch("genie.agent.COOLDOWN_UNTIL", 0), patch("genie.agent.get_settings") as cfg, \
+                patch("genie.agent.ChatGroq") as groq:
+            cfg.return_value.groq_api_key = "test"
+            planner = groq.return_value.bind_tools.return_value
+            response = httpx.Response(429, request=httpx.Request("POST", "https://example.org"),
+                                      headers={"retry-after": "60"})
+            planner.ainvoke = AsyncMock(side_effect=[
+                AIMessage(content="", tool_calls=[dict(name="search_restaurants",
+                                                       args={"query": "dosa"}, id="read")]),
+                RateLimitError("limit", response=response, body=None),
+            ])
+            fallback = ask("recommend local specials")
+            self.assertIn("busy", fallback["reply"])
+            self.assertEqual(fallback["suggestions"][0]["id"], "dosa")
+            self.assertEqual(fallback["cart"]["items"], [])
+            self.assertIn("cooling", ask("suggest local specials")["reply"])
+            result = ask("i need breakfast")
+            self.assertEqual(result["suggestions"][0]["id"], "dosa")
+            self.assertEqual(result["cart"]["items"], [])
+            self.assertEqual(ask("show dosa under ₹160")["suggestions"], [])
+            self.assertEqual(planner.ainvoke.await_count, 2)
 
     def check_consent(self, client):
         with SessionLocal() as db:
