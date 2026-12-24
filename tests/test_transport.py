@@ -48,14 +48,21 @@ class ProtocolTests(unittest.TestCase):
             planner = groq.return_value.bind_tools.return_value
             response = httpx.Response(429, request=httpx.Request("POST", "https://example.org"),
                                       headers={"retry-after": "60"})
-            planner.ainvoke = AsyncMock(side_effect=RateLimitError("limit", response=response, body=None))
-            self.assertIn("busy", ask("recommend local specials")["reply"])
+            planner.ainvoke = AsyncMock(side_effect=[
+                AIMessage(content="", tool_calls=[dict(name="search_restaurants",
+                                                       args={"query": "dosa"}, id="read")]),
+                RateLimitError("limit", response=response, body=None),
+            ])
+            fallback = ask("recommend local specials")
+            self.assertIn("busy", fallback["reply"])
+            self.assertEqual(fallback["suggestions"][0]["id"], "dosa")
+            self.assertEqual(fallback["cart"]["items"], [])
             self.assertIn("cooling", ask("suggest local specials")["reply"])
             result = ask("i need breakfast")
             self.assertEqual(result["suggestions"][0]["id"], "dosa")
             self.assertEqual(result["cart"]["items"], [])
             self.assertEqual(ask("show dosa under ₹160")["suggestions"], [])
-            self.assertEqual(planner.ainvoke.await_count, 1)
+            self.assertEqual(planner.ainvoke.await_count, 2)
 
     def check_consent(self, client):
         with SessionLocal() as db:

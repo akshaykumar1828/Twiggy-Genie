@@ -1,7 +1,7 @@
 """Read-only shortcuts for simple discovery requests."""
 import re
 
-from genie.ordering import SPICY
+from genie.ordering import SPICY, DELIVERY
 
 BROWSE = re.compile(
     r"(?:(?:please )?(?:i need|i want|show me|suggest|recommend|find|show|list) )?"
@@ -11,12 +11,13 @@ BROWSE = re.compile(
 )
 
 
-async def discover(text, cart, call, cards):
+async def discover(text, cart, budget, call, cards):
     match = BROWSE.fullmatch(text)
     if not match:
         return None
     query = match[1]
     filters = {"query": "breakfast" if query == "nashta" else query, "limit": 30}
+    filters["max_price"] = max(0, budget - DELIVERY - cart["subtotal"])
     eta = re.search(r"(\d+) min", text)
     if eta:
         filters["max_eta"] = int(eta[1])

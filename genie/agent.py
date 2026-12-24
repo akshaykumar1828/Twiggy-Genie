@@ -14,6 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from backend.app.config import get_settings
 from backend.app.database import SessionLocal
 from backend.app.services.constraints import remember, recent_dialogue, save_dialogue, reset_dialogue
+from backend.app.services.commerce import DELIVERY
 from genie.ordering import edit, local_order, LESS
 from genie.client import connect
 
@@ -125,11 +126,16 @@ def graph_for(model, call, preview, milder=False):
 
 
 async def respond(session, uid, city, message, trace, cards):
+    last_search = None
+
     async def call(name, args):
+        nonlocal last_search
         await trace({"tool": name, "args": {} if name == "place_order" else args})
         result = await session.call_tool(name, args)
         if result.isError:
             raise Refused(result.content[0].text)
+        if name == "search_restaurants":
+            last_search = result.structuredContent
         return result.structuredContent
 
     async def preview():
@@ -169,7 +175,7 @@ async def respond(session, uid, city, message, trace, cards):
         return direct
     if text in {"something nice", "something", "kuch bhi", "order food"}:
         return "Which dish or cuisine would you like?"
-    picks = await discover(text, cart, call, cards)
+    picks = await discover(text, cart, budget, call, cards)
     if picks:
         if cards:
             summary = "; ".join(f"{i}. {d['name']} at {d['restaurant']} ({d['id']})"
@@ -196,6 +202,19 @@ async def respond(session, uid, city, message, trace, cards):
             {"messages": messages, "steps": 0, "answer": ""})
     except (RateLimitError, APIConnectionError):
         # Never replay an edit or interpret a failed conversation as a new purchase.
+        if last_search:
+            for venue in last_search["restaurants"]:
+                if not venue["is_open"] or (cart["items"] and venue["id"] != cart["restaurant_id"]):
+                    continue
+                for dish in venue["matching_dishes"]:
+                    if cart["subtotal"] + dish["price"] + DELIVERY <= budget:
+                        cards.append(dict(dish, restaurant=venue["name"]))
+                    if len(cards) == 3:
+                        break
+                if len(cards) == 3:
+                    break
+            if cards:
+                return "Genie is busy. Here are the last menu results. Check your filters before adding."
         return "Genie is busy. Try ‘show dosa’ or ‘breakfast’ for menu picks, or use Browse."
     if uid not in PENDING:
         with SessionLocal() as db:
