@@ -1,3 +1,4 @@
+import { Bag, Pick, Reply } from './Reply'
 import { useEffect, useRef, useState } from 'react'
 import {
   apiFetch,
@@ -7,12 +8,13 @@ import {
   streamChat,
   type Cart,
   type Order,
+  type Suggestion,
   type ToolCall,
   type User,
 } from './api'
 
 type Tab = 'genie' | 'browse' | 'orders' | 'profile'
-type Msg = { role: 'user' | 'bot'; text: string; tools?: ToolCall[] }
+type Msg = { role: 'user' | 'bot'; text: string; tools?: ToolCall[]; suggestions?: Suggestion[] }
 
 const ALLERGENS = ['dairy', 'egg', 'gluten', 'peanut', 'shellfish', 'soy', 'tree nut']
 const CITIES = ['Bengaluru', 'Hyderabad', 'Mumbai', 'Delhi', 'Pune', 'Chennai']
@@ -174,7 +176,11 @@ export default function App() {
   }, [activeId, user])
 
   useEffect(() => {
-    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
+    const panel = feed.current
+    const last = panel?.lastElementChild
+    if (!panel || !last) return
+    const start = last.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop
+    panel.scrollTop = Math.min(panel.scrollHeight - panel.clientHeight, start - 8)
   }, [messages, progress, tab])
 
   useEffect(() => {
@@ -256,7 +262,7 @@ export default function App() {
           setProgress(tc.tool.replaceAll('_', ' '))
         },
         onCart: (c) => { if (getToken() === session) setCart(c) },
-        onReply: (reply) => getToken() === session && setMessages((m) => [...m, { role: 'bot', text: reply, tools: [...tools] }]),
+        onReply: (reply, suggestions) => getToken() === session && setMessages((m) => [...m, { role: 'bot', text: reply, suggestions, tools: [...tools] }]),
         onError: (msg) => getToken() === session && setMessages((m) => [...m, { role: 'bot', text: `Error: ${msg}`, tools: [...tools] }]),
         onDone: () => {
           if (getToken() !== session) return
@@ -282,7 +288,11 @@ export default function App() {
     setRestaurants(res.restaurants)
   }
 
+  const [adding, setAdding] = useState(false)
+
   async function addDish(dishId: string) {
+    if (adding || sending) return
+    setAdding(true)
     setCartNotice('')
     setPreviewConfId(null)
     try {
@@ -293,6 +303,8 @@ export default function App() {
       setCart(updated)
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Cannot add dish')
+    } finally {
+      setAdding(false)
     }
   }
 
@@ -603,12 +615,14 @@ export default function App() {
                 <div className="chat-stream" ref={feed} role="log">
                   {messages.map((m, i) => (
                     <div key={i} className={`bubble ${m.role}`}>
-                      <div>{m.text}</div>
+                      {m.role === 'bot' ? <Reply text={m.text} /> : <div>{m.text}</div>}
+                      {m.suggestions?.map(d => <Pick key={d.id} dish={d} add={addDish}
+                        disabled={adding || sending || i !== messages.length - 1} />)}
                       {m.tools && m.tools.length > 0 && (
                         <details className="tool-trace">
                           <summary>Tool calls ({m.tools.length})</summary>
                           {m.tools.map((tc, j) => (
-                            <pre key={j}>{tc.tool}({JSON.stringify(tc.args)})</pre>
+                            <pre key={j}>{tc.tool.replaceAll('_', ' ')} · {JSON.stringify(tc.args, null, 2)}</pre>
                           ))}
                         </details>
                       )}
@@ -829,10 +843,10 @@ export default function App() {
 
         <aside className="sidebar">
           <div className="side-card">
-            <div className="side-title">▢ Your cart · {cartCount}</div>
+            <div className="side-title"><Bag /> Your cart · {cartCount}</div>
             {!cart || cart.items.length === 0 ? (
               <div className="cart-empty">
-                <div style={{ fontSize: 28, color: '#b7aea5' }}>▢</div>
+                <div style={{ fontSize: 28, color: '#b7aea5' }}><Bag /></div>
                 <div className="cart-empty-title">Ready when you are</div>
                 <div className="muted" style={{ marginBottom: 14 }}>Choose a dish or ask Genie.</div>
                 <button className="btn-link" onClick={() => setTab('browse')}>Browse restaurants</button>
