@@ -51,7 +51,7 @@ async def chat_stream(request: Request, payload: ChatRequest, user: User = Depen
             try:
                 result = await run_genie(*args, trace)
                 await queue.put(("cart", result["cart"]))
-                await queue.put(("reply", {"reply": result["reply"]}))
+                await queue.put(("reply", {"reply": result["reply"], "suggestions": result["suggestions"]}))
             except Exception as exc:
                 logging.error("Chat failed: %s", type(exc).__name__)
                 await queue.put(("error", {"message": FAILURE}))
