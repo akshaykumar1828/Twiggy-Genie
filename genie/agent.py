@@ -175,7 +175,12 @@ async def respond(session, uid, city, message, trace, cards):
     with SessionLocal() as db:
         budget, diet, allergens = remember(db, uid, message)
         history = recent_dialogue(db, uid)
-        fields = search_slots(db, uid, text, history)
+        # Resolve a simple named add with the same strict matcher used for browsing.
+        named_add = re.fullmatch(r"(?:please )?(?:add|order) (.+?)(?: to (?:my |the )?cart)?[.!]?", text)
+        request = named_add[1] if named_add else text
+        if named_add and re.search(r"\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|some|something)\b", request):
+            named_add = None
+        fields = search_slots(db, uid, request if named_add else text, history)
     cart = await call("view_cart", {})
     direct = await edit(text.rstrip(".!"), cart, budget, call, preview)
     if direct:
@@ -186,6 +191,10 @@ async def respond(session, uid, city, message, trace, cards):
     browsing = not ACTION.search(text) and not re.search(r"\b(?:choose|select|take|pick|one|first|second|third)\b", text)
     if fields:
         answer = await discover(fields, cart, budget, call, cards)
+        if named_add and fields.get("dish_terms") and len(cards) == 1:
+            await call("add_to_cart", {"dish_id": cards[0]["id"], "quantity": 1})
+            cards.clear()
+            return await preview()
         # Preserve the offline single-serving order flow for a bounded request.
         single = re.match(r"^(?:a|an|one) ", text) and re.search(r"\b(?:under|below|within|max)\b|₹", text)
         if (single and not settings.groq_api_key and not history and not cart["items"] and cards

@@ -28,6 +28,37 @@ class ProtocolTests(unittest.TestCase):
             self.check_consent(client)
             self.check_local_flow(client, token)
             self.check_discovery(client)
+            self.check_refinement(client)
+
+    def check_refinement(self, client):
+        with SessionLocal() as db:
+            db.add(Restaurant(id="cafe", name="Cafe", cuisine="Coastal", city="Bengaluru",
+                              lat=12, lng=77, rating=4, open_hours="all"))
+            db.flush()
+            for key, name, spice in [("pepper", "Pepper Idli", 3), ("hot", "Fire Idli", 5)]:
+                db.add(Dish(id=key, name=name, restaurant_id="cafe", spice_level=spice,
+                            veg_type="veg", prep_minutes=10, rating=4, price=120))
+            db.commit()
+        token = client.post("/api/eval/token", json={"budget": 500, "diet": "nonveg"}).json()["token"]
+        headers = {"Authorization": "Bearer " + token}
+
+        def ask(text):
+            result = client.post("/api/chat", json={"message": text}, headers=headers).raise_for_status().json()
+            self.assertLessEqual(result["reply"].count("?"), 1)
+            return result
+
+        with patch("genie.agent.ChatGroq") as planner:
+            ask("Could you find some breakfast for me?")
+            refined = ask("Coastal, medium spicy, total budget is of 180")
+            self.assertEqual([d["id"] for d in refined["suggestions"]], ["pepper"])
+            self.assertEqual(refined["tool_calls"][-1]["args"]["query"], "breakfast")
+            self.assertEqual(refined["tool_calls"][-1]["args"]["max_price"], 155)
+            self.assertEqual(ask("order mango idli")["cart"]["items"], [])
+            self.assertEqual(ask("fire idli")["suggestions"], [])
+            client.post("/api/chat/reset", headers=headers).raise_for_status()
+            self.assertEqual(ask("fire idli")["suggestions"][0]["id"], "hot")
+            self.assertIn("Reply yes", ask("add pepper idli")["reply"])
+            planner.assert_not_called()
 
     def check_discovery(self, client):
         import httpx
@@ -54,13 +85,22 @@ class ProtocolTests(unittest.TestCase):
                 RateLimitError("limit", response=response, body=None),
             ])
             fallback = ask("recommend local specials")
-            self.assertIn("busy", fallback["reply"])
+            self.assertEqual(planner.ainvoke.await_count, 1)
+            self.assertIn("busy", ask("suggest local specials")["reply"])
             self.assertEqual(fallback["suggestions"][0]["id"], "dosa")
             self.assertEqual(fallback["cart"]["items"], [])
             self.assertIn("cooling", ask("suggest local specials")["reply"])
-            result = ask("i need breakfast")
+            result = ask("i need something for breakfast")
             self.assertEqual(result["suggestions"][0]["id"], "dosa")
             self.assertEqual(result["cart"]["items"], [])
+            self.assertEqual(len(result["tool_calls"]), 2)
+            self.assertEqual(ask("what are your preferences")["suggestions"], result["suggestions"])
+            for request in ("egg dosa will be better", "egg dosa", "i need egg dosa", "truffle dosa"):
+                missing = ask(request)
+                self.assertEqual(missing["suggestions"], [])
+                self.assertIn("No eligible", missing["reply"])
+                self.assertEqual(missing["reply"].count("?"), 1)
+                self.assertEqual(missing["cart"]["items"], [])
             self.assertEqual(ask("show dosa under ₹160")["suggestions"], [])
             self.assertEqual(planner.ainvoke.await_count, 2)
 

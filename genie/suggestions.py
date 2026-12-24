@@ -42,7 +42,8 @@ def search_slots(db, uid, text, history):
     for cuisine in sorted(cuisines, key=len, reverse=True):
         # A single word can also be a dish family. Prefer dish matching for compound names.
         if re.search(rf"\b{re.escape(cuisine)}\b", clean) and (
-                " " in cuisine or "food" in words or "cuisine" in words or clean == cuisine):
+                " " in cuisine or "food" in words or "cuisine" in words or clean == cuisine
+                or words <= FILLER | MEALS | {cuisine}):
             fields["cuisine"] = cuisine
             clean = clean.replace(cuisine, " ")
             break
