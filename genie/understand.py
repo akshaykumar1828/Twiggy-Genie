@@ -104,7 +104,9 @@ Rules:
 - A follow-up that only adjusts (veg, cheaper, less spicy, faster, something else)
   keeps the rest of the earlier request, including the meal and any limits. So "make it
   veg" after asking for lunch means vegetarian lunch.
-- If the user names a new meal or dish, or rejects an earlier one, drop the old one.
+- If the user names a new meal or dish, or rejects an earlier one, drop the old one,
+  along with its spice and price settings unless repeated. Dessert after spicy food is
+  not "spicy dessert".
 - Write reply in the language and script of MESSAGE only, not of earlier messages.
   Hinglish typed in English letters gets Hinglish in English letters.
 - diet and allergens in CONTEXT are hard limits.
@@ -203,19 +205,11 @@ dishes, not sizes of the same one, when you can. Judge the meaning:
 meal, mood, occasion, urgency, price. Leave out poor fits, even if that leaves none.
 Every candidate has already passed the server's diet and allergy filters, Jain included.
 Never say or suggest that a candidate does not fit the diet or allergies.
-reply: talk like a friendly person helping a friend decide what to eat, in the language
-and script of MESSAGE. Write 2 or 3 short sentences:
-- First react naturally to what they just said.
-- Then say which pick you would choose and why, and how another one differs (lighter,
-  quicker, cheaper, more filling). The cards already show names, prices and ratings, so
-  do not list them all again.
-- Mention an allergen only if it matters to what they asked.
-- End with one easy question that helps them decide. Ask only one.
-Vary your wording; do not open every reply the same way.
-If the request cannot really be met, say that kindly first, then offer the closest choice.
-If the dishes are not usually eaten at the meal asked for, say so.
-Never describe taste, ingredients, portion size or anything else CANDIDATES does not
-state.
+reply: friendly and natural, in the language and script of MESSAGE. At most 2 short
+sentences: name the pick with one reason taken from its fields, then ask one easy
+question. Compare two dishes only when their numbers really differ; equal numbers are
+not "more" or "less". Never describe taste, ingredients, portion size or heaviness.
+If NOTE is not empty, say it first in your own words.
 Mention only dishes whose ids you return; the user cannot see the other candidates.
 Use only facts from CANDIDATES. eta_minutes is the delivery time."""
 
@@ -227,14 +221,14 @@ def drop_false_jain_claims(text):
     return " ".join(kept) or "Here is what fits your Jain diet. Would you like one of these?"
 
 
-async def judge(plan, cards, limit):
+async def judge(plan, cards, limit, note=""):
     """Let the model check the real results and word the answer."""
     model, invoke, message = plan._judge
     keys = ("id", "name", "restaurant", "price", "eta_minutes", "rating", "spice_level", "allergens", "veg_type", "jain_friendly")
-    data = {"MESSAGE": message, "REQUEST": plan.request or message, "HOW_MANY": limit,
+    data = {"MESSAGE": message, "REQUEST": plan.request or message, "HOW_MANY": limit, "NOTE": note,
             "CANDIDATES": [{k: c.get(k) for k in keys} for c in cards]}
     try:
-        response = await invoke(model.bind(temperature=0.6, response_format={"type": "json_object"}), [
+        response = await invoke(model.bind(temperature=0.2, response_format={"type": "json_object"}), [
             SystemMessage(content=JUDGE),
             HumanMessage(content=json.dumps(data, ensure_ascii=False)),
         ])
@@ -257,39 +251,60 @@ async def search(plan, call, city, cart, budget, delivery, seen=()):
     """Fetch the chosen dishes through MCP and apply the numeric limits."""
     if plan.max_price is not None:
         budget = min(budget, plan.max_price)  # like the budget, includes delivery
-    room = budget - delivery - cart["subtotal"]
-    if room <= 0:
+    full = budget - delivery  # most a dish can cost with an empty cart
+    if full <= 0:
         plan.reply = "Nothing fits within your budget once delivery is added."
         return [], {}
-    filters = {"city": city, "open_only": True, "limit": 50, "max_price": room}
-    groups, slow = [], []
+    filters = {"city": city, "open_only": True, "limit": 50, "max_price": full}
     venue_name = plan.restaurant.strip().casefold()
+    fetched = []
     # A named restaurant takes one search for its own best dishes.
     for wanted in [None] if venue_name else plan.dishes:
         extra = {"query": plan.restaurant.strip()} if venue_name else {"dish_terms": words(wanted)}
         result = await call("search_restaurants", {**filters, **extra})
-        if venue_name:
-            result = {"restaurants": [v for v in result["restaurants"]
-                                      if v["name"].casefold() == venue_name]}
-        found = []
-        for venue in result["restaurants"]:
-            if not venue["is_open"] or (cart["items"] and venue["id"] != cart["restaurant_id"]):
-                continue
-            for dish in venue["matching_dishes"]:
-                if ((wanted and base_name(dish["name"]) != wanted) or dish["id"] in seen
-                        or dish["price"] > room
-                        or (plan.min_spice is not None and dish["spice_level"] < plan.min_spice)
-                        or (plan.max_spice is not None and dish["spice_level"] > plan.max_spice)
-                        ):
+        fetched.append((wanted, [v for v in result["restaurants"] if v["is_open"]
+                                 and (not venue_name or v["name"].casefold() == venue_name)]))
+
+    def pick(use_seen=True, use_spice=True, use_cart=True):
+        room = full - cart["subtotal"] if use_cart else full
+        groups, slow = [], []
+        for wanted, venues in fetched:
+            found = []
+            for venue in venues:
+                if use_cart and cart["items"] and venue["id"] != cart["restaurant_id"]:
                     continue
-                if plan.max_eta is not None and dish["eta_minutes"] > plan.max_eta:
-                    slow.append(dict(dish, restaurant=venue["name"]))
-                    continue
-                found.append(dict(dish, restaurant=venue["name"]))
-        sign = -1 if plan.sort_by == "rating" else 1
-        found.sort(key=lambda d: (sign * d[plan.sort_by], d["eta_minutes"], d["id"]))
-        if found:
-            groups.append(found)
+                for dish in venue["matching_dishes"]:
+                    if ((wanted and base_name(dish["name"]) != wanted) or dish["price"] > room
+                            or (use_seen and dish["id"] in seen)):
+                        continue
+                    if use_spice and ((plan.min_spice is not None and dish["spice_level"] < plan.min_spice)
+                                      or (plan.max_spice is not None and dish["spice_level"] > plan.max_spice)):
+                        continue
+                    item = dict(dish, restaurant=venue["name"])
+                    if plan.max_eta is not None and dish["eta_minutes"] > plan.max_eta:
+                        slow.append(item)
+                    else:
+                        found.append(item)
+            sign = -1 if plan.sort_by == "rating" else 1
+            found.sort(key=lambda d: (sign * d[plan.sort_by], d["eta_minutes"], d["id"]))
+            if found:
+                groups.append(found)
+        return groups, slow
+
+    note = ""
+    groups, slow = pick()
+    if not groups and seen:
+        groups, slow = pick(use_seen=False)
+        note = "There are no other options, so these include ones already shown."
+    if not groups and (plan.min_spice is not None or plan.max_spice is not None):
+        groups, slow = pick(use_seen=False, use_spice=False)
+        note = "Nothing matched that spice level, so these are the closest."
+    cart_note = ""
+    if not groups and cart["items"]:
+        groups, slow = pick(use_seen=False, use_spice=False, use_cart=False)
+        if groups:
+            cart_note = (f"Your cart has items from {cart.get('restaurant_name') or 'another restaurant'}, "
+                         "so clear it before adding any of these.")
     # One per dish first for variety, then second-best picks.
     if plan.show_all and not venue_name:  # one card for each different dish
         limit = min(len(groups), MAX_CARDS)
@@ -308,7 +323,9 @@ async def search(plan, call, city, cart, budget, delivery, seen=()):
                           f"{quick['name']} from {quick['restaurant']}, about "
                           f"{quick['eta_minutes']} minutes. Tell me if a longer wait is okay.")
         return [], filters
-    chosen = await judge(plan, cards, limit) if plan._judge else cards[:limit]
+    chosen = await judge(plan, cards, limit, note) if plan._judge else cards[:limit]
+    if cart_note:
+        plan.reply = f"{cart_note} {plan.reply}"
     if plan.show_all and len(groups) > limit:
         plan.reply = f"{plan.reply} Showing {limit} of {len(groups)} dishes."
     return chosen, filters
