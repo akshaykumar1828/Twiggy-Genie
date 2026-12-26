@@ -45,8 +45,16 @@ def words(name):
 
 @lru_cache
 def menu():
-    rows = json.loads(MENU_PATH.read_text(encoding="utf-8"))
-    return {base_name(row["name"]): row["veg_type"] for row in rows}
+    """Dish names and veg type: from the dataset file, or the database if it is not deployed."""
+    if MENU_PATH.is_file():
+        rows = [(row["name"], row["veg_type"]) for row in json.loads(MENU_PATH.read_text(encoding="utf-8"))]
+    else:
+        from backend.app.database import SessionLocal
+        from backend.app.models import Dish
+
+        with SessionLocal() as db:
+            rows = db.query(Dish.name, Dish.veg_type).all()
+    return {base_name(name): veg for name, veg in rows}
 
 
 PROMPT = """You interpret messages for a food ordering assistant (English or Hinglish).
