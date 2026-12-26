@@ -75,6 +75,10 @@ class Cart(Totals):
     items: list[CartLine]
     requires_high_value_confirm: bool
     is_open: bool
+    restaurant_city: str | None = None
+    restaurant_lat: float | None = None
+    restaurant_lng: float | None = None
+    distance_km: float | None = None
 
 
 class Preview(BaseModel):

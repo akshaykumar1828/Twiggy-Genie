@@ -106,6 +106,8 @@ export default function App() {
   const [maxPrice, setMaxPrice] = useState('')
   const [maxEta, setMaxEta] = useState('')
   const [minRating, setMinRating] = useState('')
+  const [sortBy, setSortBy] = useState('')
+  const [sortOpen, setSortOpen] = useState(false)
   const [restaurants, setRestaurants] = useState<RestResult[]>([])
   const [expandedRestId, setExpandedRestId] = useState<string | null>(null)
 
@@ -284,6 +286,8 @@ export default function App() {
     if (maxPrice) params.set('max_price', maxPrice)
     if (maxEta) params.set('max_eta', maxEta)
     if (minRating) params.set('min_rating', minRating)
+    params.set('open_only', 'false')
+    params.set('limit', '50')
     const res = await apiFetch<{ restaurants: RestResult[] }>(`/api/restaurants?${params}`)
     setRestaurants(res.restaurants)
   }
@@ -410,6 +414,26 @@ export default function App() {
       setPMsg(err instanceof Error ? err.message : 'Could not save preferences')
     }
   }
+
+  // Restaurant area, looked up from its coordinates (OpenStreetMap, free).
+  const place = cart as (Cart & {
+    distance_km?: number | null; restaurant_city?: string | null
+    restaurant_lat?: number | null; restaurant_lng?: number | null
+  }) | null
+  const [area, setArea] = useState('')
+  useEffect(() => {
+    const lat = place?.restaurant_lat
+    const lng = place?.restaurant_lng
+    setArea('')
+    if (lat == null || lng == null) return
+    const controller = new AbortController()
+    fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=16&lat=${lat}&lon=${lng}`,
+      { signal: controller.signal })
+      .then(r => r.json())
+      .then(r => setArea(String(r.display_name || '').split(', ').slice(0, 3).join(', ')))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [place?.restaurant_lat, place?.restaurant_lng])
 
   if (loadingAuth) {
     return <div style={{ padding: 48, textAlign: 'center', color: '#6e6259' }}>Loading Twiggy Genie…</div>
@@ -684,6 +708,31 @@ export default function App() {
                 />
               </form>
               <div className="filter-row">
+                <div style={{ position: 'relative' }}>
+                  <button type="button" aria-expanded={sortOpen} onClick={() => setSortOpen(!sortOpen)}
+                    style={{ padding: '9px 16px', borderRadius: 999, border: '1px solid #d9ccc0', cursor: 'pointer',
+                      background: sortBy ? '#fdeadd' : '#fff', color: '#2b2420', fontWeight: 600 }}>
+                    Sort by ▾
+                  </button>
+                  {sortOpen && (
+                    <div style={{ position: 'absolute', top: '110%', left: 0, zIndex: 20, width: 220, background: '#fff',
+                      border: '1px solid #eee4da', borderRadius: 14, boxShadow: '0 8px 24px rgba(0,0,0,.14)', padding: 8 }}>
+                      {[['price_low', 'Cost: low to high'], ['price_high', 'Cost: high to low'],
+                        ['distance', 'Distance: nearest first']].map(([value, label]) => (
+                        <label key={value} style={{ display: 'flex', alignItems: 'center', gap: 10, margin: 0, padding: '9px 8px',
+                          fontSize: 14, fontWeight: 500, whiteSpace: 'nowrap', cursor: 'pointer', color: '#2b2420' }}>
+                          <input type="radio" name="sort" checked={sortBy === value}
+                            style={{ width: 16, height: 16, minWidth: 16, margin: 0, padding: 0, flex: 'none', accentColor: '#9c2f1b' }}
+                            onChange={() => { setSortBy(value); setSortOpen(false) }} />
+                          {label}
+                        </label>
+                      ))}
+                      <button type="button" className="btn-link" onClick={() => { setSortBy(''); setSortOpen(false) }}>
+                        Clear sort
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <select value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)}>
                   <option value="">Any price</option>
                   <option value="200">Under ₹200</option>
@@ -705,16 +754,25 @@ export default function App() {
               {restaurants.length === 0 ? (
                 <p className="muted">No matching restaurants found for your preferences.</p>
               ) : (
-                restaurants.map((r) => {
+                [...restaurants].sort((a, b) => {
+                  type S = { open_now: boolean; min_price: number; distance_km: number }
+                  const x = a as typeof a & S, y = b as typeof b & S
+                  const order = sortBy === 'price_low' ? x.min_price - y.min_price
+                    : sortBy === 'price_high' ? y.min_price - x.min_price
+                    : sortBy === 'distance' ? x.distance_km - y.distance_km : 0
+                  return Number(y.open_now) - Number(x.open_now) || order  // closed always last
+                }).map((r) => {
+                  const info = r as typeof r & { open_now: boolean; min_price: number; distance_km: number; open_hours: string }
                   const top = r.matching_dishes[0]
                   const isOpen = expandedRestId === r.id
                   return (
-                    <div key={r.id} className="rest-row">
+                    <div key={r.id} className="rest-row" style={{ opacity: info.open_now ? 1 : 0.5 }}>
                       <div className="rest-head" onClick={() => setExpandedRestId(isOpen ? null : r.id)}>
                         <div>
                           <div className="rest-name">{r.name}</div>
                           <div className="rest-meta">
-                            {r.cuisine} {top ? `· ${top.name} · ₹${top.price}` : ''}
+                            {r.cuisine} · from ₹{info.min_price} · {info.distance_km} km
+                            {!info.open_now && <strong> · Closed ({info.open_hours})</strong>}
                           </div>
                         </div>
                         <div className="rest-right">
@@ -730,7 +788,7 @@ export default function App() {
                                 <div style={{ fontWeight: 600 }}>{d.name}</div>
                                 <div className="muted">₹{d.price} · {d.eta_minutes} min · spice {d.spice_level}</div>
                               </div>
-                              <button className="btn-primary" style={{ padding: '7px 14px' }} onClick={() => addDish(d.id)}>
+                              <button className="btn-primary" style={{ padding: '7px 14px' }} disabled={!info.open_now} onClick={() => addDish(d.id)}>
                                 Add
                               </button>
                             </div>
@@ -862,25 +920,44 @@ export default function App() {
               </div>
             ) : (
               <div>
-                <div className="muted" style={{ marginBottom: 8 }}>{cart.restaurant_name}</div>
-                {cart.items.map((it) => (
-                  <div key={it.dish_id} className="cart-item-row">
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 14 }}>{it.name}</div>
-                      <div className="muted">₹{it.unit_price}</div>
-                    </div>
-                    <div className="qty-control">
-                      <button onClick={() => updateQty(it.dish_id, it.quantity - 1)}>−</button>
-                      <span>{it.quantity}</span>
-                      <button onClick={() => updateQty(it.dish_id, it.quantity + 1)}>+</button>
-                    </div>
-                  </div>
-                ))}
-                <div className="muted" style={{ marginTop: 10 }}>
-                  Subtotal ₹{cart.subtotal} · Delivery ₹{cart.delivery_fee}
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{cart.restaurant_name}</div>
+                <div className="muted" style={{ fontSize: 12, paddingBottom: 12, borderBottom: '1px solid #eee4da' }}>
+                  {area ? `Near ${area} (approx., © OpenStreetMap)` : place?.restaurant_city}
                 </div>
-                <div style={{ fontWeight: 700, margin: '6px 0 12px' }}>
-                  Total ₹{cart.total} · ~{cart.eta_minutes} min
+                {cart.items.map((it) => {
+                  const veg = (it as { veg_type?: string }).veg_type
+                  const mark = veg === 'veg' ? '#0f8a3b' : veg === 'egg' ? '#c98a00' : '#b3261e'
+                  return (
+                    <div key={it.dish_id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '12px 0' }}>
+                      <span title={veg} style={{ width: 12, height: 12, border: `1.5px solid ${mark}`, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+                        <span style={{ width: 6, height: 6, borderRadius: 6, background: mark }} />
+                      </span>
+                      <span style={{ flex: 1, fontSize: 13 }}>{it.name}</span>
+                      <div className="qty-control">
+                        <button onClick={() => updateQty(it.dish_id, it.quantity - 1)}>−</button>
+                        <span>{it.quantity}</span>
+                        <button onClick={() => updateQty(it.dish_id, it.quantity + 1)}>+</button>
+                      </div>
+                      <span style={{ fontSize: 13, minWidth: 48, textAlign: 'right' }}>₹{it.unit_price * it.quantity}</span>
+                    </div>
+                  )
+                })}
+                <div style={{ borderTop: '1px dashed #d9ccc0', paddingTop: 12, fontSize: 13 }}>
+                  <div style={{ fontWeight: 700, marginBottom: 8 }}>Bill Details</div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <span className="muted">Item Total</span><span>₹{cart.subtotal}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span className="muted">Delivery Fee{place?.distance_km != null ? ` | ${place.distance_km} km` : ''}</span>
+                    <span>₹{cart.delivery_fee}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: 15, borderTop: '2px solid #2b2420', marginTop: 12, paddingTop: 10 }}>
+                    <span>TO PAY</span><span>₹{cart.total}</span>
+                  </div>
+                </div>
+                <div style={{ background: '#faf6f1', borderRadius: 10, padding: 10, margin: '12px 0', fontSize: 12 }}>
+                  <div style={{ fontWeight: 700 }}>Delivery in about {cart.eta_minutes} min</div>
+                  <div className="muted">To: {user.address}</div>
                 </div>
                 {!previewConfId ? (
                   <button className="btn-primary" style={{ width: '100%' }} onClick={handlePreview}>
@@ -895,6 +972,38 @@ export default function App() {
               </div>
             )}
           </div>
+
+          {(() => {
+            // Most-ordered dishes first; ties go to the most recent (orders arrive newest first).
+            const past = new Map<string, { id: string; name: string; price: number; venue: string; times: number }>()
+            orders.filter(o => o.status !== 'CANCELLED').forEach(o => o.items.forEach(item => {
+              const line = item as { dish_id: string; name: string; unit_price: number }
+              const seen = past.get(line.dish_id)
+              if (seen) seen.times += 1
+              else past.set(line.dish_id, { id: line.dish_id, name: line.name, price: line.unit_price, venue: o.restaurant_name ?? '', times: 1 })
+            }))
+            const picks = [...past.values()].sort((a, b) => b.times - a.times).slice(0, 3)
+            return (
+              <div className="side-card">
+                <div className="side-title">↻ Order again</div>
+                {picks.length === 0 && <div className="muted">Your favourites will appear here after your first order.</div>}
+                {picks.map(p => (
+                  <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: '1px solid #f1e9e1' }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
+                      <div className="muted" style={{ fontSize: 12 }}>
+                        {p.venue} · ₹{p.price} last time{p.times > 1 ? ` · ordered ${p.times} times` : ''}
+                      </div>
+                    </div>
+                    <button type="button" disabled={adding || sending || placing} onClick={() => addDish(p.id)}
+                      style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #9c2f1b', background: '#fff', color: '#9c2f1b', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
+                      Add
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )
+          })()}
 
           <div className="side-card">
             <div className="side-title">♡ Saved preferences</div>

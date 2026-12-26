@@ -21,8 +21,10 @@ def lock_user(db, uid):
 def limits(db, user):
     state = db.get(CheckoutState, user.id)
     temp = state.constraints if state else {}
+    # A chat budget is enforced until New chat. Veg wishes live in the saved request.
+    strict = "jain" if temp.get("diet") == "jain" else "nonveg"
     return (min(user.default_budget, temp.get("budget", user.default_budget)),
-            max(user.diet, temp.get("diet", "nonveg"), key=DIETS.index),
+            max(user.diet, strict, key=DIETS.index),
             normalize_allergens(user.allergens) | set(temp.get("allergens", [])))
 
 
@@ -63,7 +65,7 @@ def recent_dialogue(db, uid):
     return data.get("dialogue", [])
 
 
-def save_dialogue(db, uid, message, answer, search=None, *, menu=None):
+def save_dialogue(db, uid, message, answer, search=None, *, menu=None, request=None):
     lock_user(db, uid)
     state = db.get(CheckoutState, uid)
     if state:
@@ -71,7 +73,9 @@ def save_dialogue(db, uid, message, answer, search=None, *, menu=None):
         turns.append({"request": message[:400], "response": answer[:400]})
         previous = state.constraints.get("search") if len(turns) > 1 else None
         previous_menu = state.constraints.get("menu") if len(turns) > 1 else None
-        state.constraints = dict(state.constraints, menu=menu if menu is not None else previous_menu,
+        previous_request = state.constraints.get("request") if len(turns) > 1 else None
+        state.constraints = dict(state.constraints, request=request or previous_request,
+                                 menu=menu if menu is not None else previous_menu,
                                  dialogue=turns[-4:], last_turn=time.time(),
                                  search=search if search is not None else previous)
         db.commit()
@@ -82,5 +86,5 @@ def reset_dialogue(db, uid):
     state = db.get(CheckoutState, uid)
     if state:
         state.constraints = {k: v for k, v in state.constraints.items()
-                             if k not in ("dialogue", "last_turn", "search", "menu")}
+                             if k not in ("dialogue", "last_turn", "search", "menu", "request", "budget")}
         db.commit()

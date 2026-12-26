@@ -1,99 +1,105 @@
 # Twiggy Genie
 
-Order from 120 restaurants across six cities through a React chat, a manual cart or a Streamable HTTP MCP client. FastAPI hosts the web build and the commerce API. LangGraph uses Groq for language requests when configured. PostgreSQL stores users, shopping constraints, carts, approvals and simulated orders.
+A food ordering agent for six Indian cities. Order in plain English or Hinglish, in Twiggy's own web chat or from any MCP client, with diet, allergy and budget rules checked by the server.
 
-[Architecture](ARCHITECTURE.md) · [Deployment and demo](docs/DEPLOYMENT.md) · [Evaluation data](docs/evaluation/local-v1.json)
+Live app: _add URL after deploying_
 
-## Quick start in Git Bash
+## Features
 
-Use Python 3.12 and Node 24. Start from the repository root. For a fresh local checkout the commands below create a private SQLite database and a random signing secret. Existing .env files are preserved. Set DATABASE_URL and a private SECRET_KEY of at least 32 characters in an existing configuration. Keep keys out of commits.
+- **Accounts:** sign up, log in, and a profile with address, diet (veg, Jain, eggetarian, non-veg), allergens and a default budget.
+- **Genie chat:** recommends from real open dishes, asks a question when the request is vague, follows up ("make it veg", "something cheaper") and shows its tool calls.
+- **Safe checkout:** a preview, an explicit "yes", and a second "yes" above ₹2,000.
+- **Browse:** search and filters, sort by price or distance, closed restaurants listed last.
+- **Cart and orders:** itemised bill with distance, order again, and live status updates.
 
-```bash
+## Stack
+
+Python 3.12, FastAPI, SQLAlchemy, SQLite, MCP Python SDK, LangGraph, Groq (`openai/gpt-oss-120b`), React with TypeScript and Vite.
+
+## Setup
+
+```
 python -m venv .venv
-# On Linux or macOS use source .venv/bin/activate
-source .venv/Scripts/activate
-python -m pip install -r requirements.txt
-python -c "from pathlib import Path; import secrets; p=Path('.env'); p.exists() or p.write_text(Path('.env.example').read_text().replace('SECRET_KEY=', 'SECRET_KEY='+secrets.token_hex(32)))"
-python scripts/catalogue.py
-python -m backend.app.catalogue
-(cd frontend && npm ci && npm run build)
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8080
+.venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env            # macOS/Linux: cp
 ```
 
-Visit http://localhost:8080 and register. For offline setup pass the original ZIP or its extracted JSON directory as the argument to `python scripts/catalogue.py`. The script validates the official v1 files. A second seed preserves data. The initial seed only runs on an empty catalogue. Use a fresh PostgreSQL database for shared access and checkout locking.
-
-## Connect an MCP client
-
-Use the following in Git Bash with Python available. Replace BASE with the deployed HTTPS origin for remote tests. The evaluation endpoint creates a fresh account per request. Keep the response private.
-
-```bash
-BASE=http://localhost:8080
-TOKEN=$(curl -fsS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' \
-  | python -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-npx -y @modelcontextprotocol/inspector --cli "$BASE/mcp" --transport http \
-  --header "Authorization: Bearer $TOKEN" --method tools/list
-unset TOKEN
-```
-
-For a Python SDK check in the activated environment run `python scripts/smoke.py "$BASE"`. It creates a disposable evaluation account, checks rejection of invalid checkout, then clears its cart. No model or purchase is required.
-
-| Tool | Input and behavior |
+| Variable | Value |
 |---|---|
-| search_restaurants | Optional query, cuisine, city, max_price, max_eta, min_rating, min_spice, max_spice, open_only, extra_allergens and limit |
-| get_menu | restaurant_id and optional include_restricted |
-| add_to_cart | dish_id, optional quantity and extra_allergens |
-| view_cart / clear_cart | Empty object |
-| update_cart_item | dish_id and absolute quantity. Zero removes the line |
-| replace_cart_item | dish_id, replacement_id and optional milder |
-| preview_order | Empty object. Show the returned cart, address, ETA and total before asking for approval |
-| place_order | Send confirmation_id only after approval. For totals above ₹2,000 first send confirm_high_value=false, then wait for a separate yes before retrying with true |
-| track_order / cancel_order | order_id belonging to the authenticated user |
-| order_history | Empty object |
+| `SECRET_KEY` | 32 characters or more |
+| `GROQ_API_KEY` | your Groq key |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` |
 
-Genie uses FastAPI, LangGraph and Groq with authenticated MCP tools. Checkout requires a separate user response. Delivery status comes from the order simulator.
+Put `dishes.json`, `restaurants.json` and `intents.json` in `data/`, then load 120 restaurants and 3,000 dishes:
 
-## Verification
-
-From the project root, use Python 3.12 with requirements.txt installed. Configure a private SECRET_KEY of at least 32 random characters, DATABASE_URL, and DEV_ORIGIN=http://localhost:5173 for Vite. Use one API worker. Start the API with `python -m uvicorn backend.app.main:app --port 8080`. In frontend, run `npm ci` then `npm run dev`. The normal application needs a populated database. Evaluation creates its own disposable database.
-
-Run the following commands with the [challenge ZIP](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip) extracted into a directory containing intents.json, restaurants.json and dishes.json. Keep the supplied files outside version control.
-
-```bash
-python -m unittest discover -s tests -v
-python scripts/evaluate.py /path/to/extracted/data --out local-results.json
-cd frontend
-npm ci
-npm run build
+```
+python load_data.py
 ```
 
-### Local baseline
+## Run
 
-The [case report](docs/evaluation/local-v1.json) covers all 40 supplied intents using the local ordering rules, real HTTP handlers, the MCP Python SDK and temporary SQLite. No language model was called. Each case obtains a new token, sends one chat request, then reads the cart and order history independently. Latency covers chat only. Call counts include traced MCP operations and exclude the final UI cart refresh and audit reads.
-
-| Metric | Observed |
-|---|---:|
-| Successful requests | 35/40 (87.5%) |
-| Detected constraint violations | 0 |
-| Chat HTTP errors | 0 |
-| Mean traced tool calls | 2.70 |
-| Mean chat latency | 198.5 ms |
-| External API charges | ₹0 |
-
-Case 5 requests ten paneer biryanis and expects a second confirmation above ₹2,000 with a ₹400 profile budget. The cap was enforced. Cases 15 and 29 requested chicken biryani in Delhi and Pune. Cases 20 and 34 requested dessert in Mumbai and Hyderabad. No eligible match was added for these cases. All five count as misses. The scorer checks known constraints and observable actions. It cannot establish subjective quality or resistance to every injection.
-
-An initial run missed case 6 because the offline parser declined restaurant-specific requests before searching. It now checks the venue by name without passing descriptions to the planner. The named venue was absent. The agent requested clarification. The test suite separately exercises an injected description with a scripted model.
-
-### Optional Groq evaluation
-
-Only run this from the root with a private GROQ_API_KEY, an available tool-calling model and adequate provider quota. This sends request text and selected catalogue and cart data to Groq. The default evaluator explicitly disables the key. Live results and pricing are unverified. Check provider billing separately.
-
-```bash
-python scripts/evaluate.py /path/to/extracted/data --groq --delay 10 --out groq-results.json
+```
+python -m uvicorn backend.app.main:app --port 8080
+cd frontend && npm install && npm run dev      # http://localhost:5173
 ```
 
-### Demo and limits
+Run a single server worker: pending chat approvals are held in memory.
 
-Try “₹500 ke andar kuch teekha, peanuts nahi”, “isko do kar do”, then “make it less spicy”. The same-restaurant swap preserves quantity and invalidates old approvals. It requires an eligible lower-spice dish within budget. Review the preview before replying yes. The latest active order streams into chat. Orders shows the full history.
+`ENFORCE_HOURS=0` (set in the shell) turns off the opening-hours clock check. Restaurants with `is_open: false` still refuse orders.
 
-With a configured model the last four short dialogue exchanges are available for 30 minutes. Expiry prevents reuse and does not physically delete stored text. New chat clears dialogue while active cart restrictions persist. Do not include personal details in chat. The offline path supports a limited set of requests. Pending approvals remain process-local. Tests use SQLite and an in-process transport. PostgreSQL concurrency and live network deployment need separate checks.
+## Test token
+
+```
+curl -X POST http://localhost:8080/api/eval/token -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Hyderabad","budget":500}'
+```
+
+The returned `token` is the MCP bearer token.
+
+## MCP server
+
+Endpoint `http://localhost:8080/mcp`, Streamable HTTP, `Authorization: Bearer <token>`.
+
+| Tool | Purpose |
+|---|---|
+| `search_restaurants`, `get_menu` | Find dishes allowed for this user |
+| `add_to_cart`, `update_cart_item`, `replace_cart_item`, `clear_cart`, `view_cart` | Manage the cart |
+| `preview_order` | Check the cart and issue a confirmation id |
+| `place_order` | Order with that id |
+| `track_order`, `cancel_order`, `order_history` | Follow and manage orders |
+
+Try it with `npx @modelcontextprotocol/inspector`. Checked there by hand: search, add to cart, a fake confirmation id (refused), preview, place order, and tracking to `PREPARING`.
+
+## Tests and evaluation
+
+```
+python -m pytest tests
+python -m scripts.run_eval
+```
+
+The evaluation runs 25 of the 40 sample intents through the real chat API and Groq, on a temporary database, with users at the city centre and the clock check off.
+
+| Metric | Result |
+|---|---|
+| Automatic passes | 16/25 (9 needed manual reading) |
+| Success after manual reading | 24/25 |
+| Violations in dishes shown or added to cart | 0 |
+| Average tool calls | 4.2 |
+| Average latency | 1.4 s |
+| Average tokens (in / out) | 2379 / 354 |
+| Estimated cost | $0.0142 total, $0.00057 per case (at $0.15 / $0.60 per million tokens) |
+
+- **Miss, case 5** (10 paneer biryanis, budget ₹400): no paneer biryani in Pune fits the budget, so the ₹2,000 confirmation is never reached, and the reply is too generic.
+- **Case 9** (Jain, gluten free) gave wrong replies in earlier runs. It was rerun alone after the fix; the other 24 results come from the run before that last change.
+- A clear "nothing found" counts as success where the data has no match (soy-free Chinese, Spice House 7, Mumbai dessert).
+
+## Known limitations
+
+- "I am vegetarian" typed by a non-vegetarian user relies on the model, not a stored server rule.
+- "My friend is Jain" also sets the speaker's account to Jain.
+- Clearing the cart forgets allergies mentioned only in chat.
+- Replies can add details the data does not contain, such as portion size.
+- Without Groq, recommendations are unavailable.
+- Latitude and longitude typed in the forms are not saved yet.
+- Distance is straight-line, and delivery is simulated.

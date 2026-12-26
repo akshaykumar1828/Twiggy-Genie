@@ -21,8 +21,10 @@ from backend.app.services.guardrails import (
     compute_cart_hash,
     estimate_eta_minutes,
     find_allergen_conflicts,
+    haversine_km,
     is_dish_diet_allowed,
     normalize_allergens,
+    within_hours,
 )
 
 from backend.app.services.constraints import limits, lock_user
@@ -90,6 +92,8 @@ def search_restaurants_service(
         q = q.filter(Restaurant.rating >= min_rating)
 
     restaurants = q.order_by(Restaurant.rating.desc()).all()
+    if open_only:
+        restaurants = [r for r in restaurants if within_hours(r.open_hours)]
     _FILTER_WORDS = {
         "spicy", "hot", "mild", "veg", "vegetarian", "nonveg", "jain",
         "eggetarian", "cheap", "fast", "quick", "healthy", "food", "dish", "something",
@@ -160,6 +164,9 @@ def search_restaurants_service(
                 "open_hours": rest.open_hours,
                 "is_open": rest.is_open,
                 "price_band": rest.price_band,
+                "open_now": rest.is_open and within_hours(rest.open_hours),
+                "distance_km": round(haversine_km(user.lat, user.lng, rest.lat, rest.lng), 1),
+                "min_price": min(d["price"] for d in matched_dishes),
                 "matching_dishes": matched_dishes[:5],
             }
         )
@@ -266,6 +273,10 @@ def serialize_cart(db: Session, user: User, cart: Cart) -> dict:
     return {
         "restaurant_id": cart.restaurant_id,
         "restaurant_name": rest.name if rest else None,
+        "restaurant_city": rest.city if rest else None,
+        "restaurant_lat": rest.lat if rest else None,
+        "restaurant_lng": rest.lng if rest else None,
+        "distance_km": round(haversine_km(user.lat, user.lng, rest.lat, rest.lng), 1) if rest else None,
         "is_open": rest.is_open if rest else True,
         "items": items,
         "subtotal": subtotal,
@@ -288,7 +299,7 @@ def eligible_dish(db, user, dish_id, extra_allergens=None):
         raise CommerceError(f"Dish '{dish_id}' not found.", "not_found", 404)
 
     rest = db.get(Restaurant, dish.restaurant_id)
-    if not rest or not rest.is_open:
+    if not rest or not rest.is_open or not within_hours(rest.open_hours):
         raise CommerceError(
             f"Restaurant '{rest.name if rest else dish.restaurant_id}' is currently closed.",
             "restaurant_closed",
@@ -422,7 +433,7 @@ def preview_order_service(db: Session, user: User) -> dict:
         raise CommerceError("Your cart is empty. Add items before previewing an order.", "empty_cart")
 
     rest = db.get(Restaurant, cart.restaurant_id) if cart.restaurant_id else None
-    if not rest or not rest.is_open:
+    if not rest or not rest.is_open or not within_hours(rest.open_hours):
         raise CommerceError("The restaurant in your cart is currently closed.", "restaurant_closed")
 
     budget, diet, blocked = limits(db, user)
@@ -494,7 +505,7 @@ def place_order_service(
         raise CommerceError("Your cart is empty.", "empty_cart")
 
     rest = db.get(Restaurant, cart.restaurant_id) if cart.restaurant_id else None
-    if not rest or not rest.is_open:
+    if not rest or not rest.is_open or not within_hours(rest.open_hours):
         raise CommerceError("Restaurant is closed and cannot accept orders.", "restaurant_closed")
 
     budget, diet, blocked = limits(db, user)

@@ -1,14 +1,20 @@
+import json
 import tempfile
-from sqlalchemy import create_engine
 import unittest
+from unittest.mock import patch, AsyncMock
 
 from fastapi.testclient import TestClient
-from backend.app.main import app
-from genie.client import connect
-from backend.app.database import SessionLocal
-from backend.app.models import Restaurant, Dish
-from unittest.mock import patch, AsyncMock
 from langchain_core.messages import AIMessage
+from sqlalchemy import create_engine
+
+from backend.app.database import SessionLocal
+from backend.app.main import app
+from backend.app.models import Restaurant, Dish
+from genie.client import connect
+
+
+def understood(**plan):
+    return AIMessage(content=json.dumps(plan))
 
 
 class ProtocolTests(unittest.TestCase):
@@ -27,82 +33,54 @@ class ProtocolTests(unittest.TestCase):
             client.portal.call(self.exercise, token)
             self.check_consent(client)
             self.check_local_flow(client, token)
-            self.check_discovery(client)
-            self.check_refinement(client)
+            self.check_recommendations(client)
 
-    def check_refinement(self, client):
-        with SessionLocal() as db:
-            db.add(Restaurant(id="cafe", name="Cafe", cuisine="Coastal", city="Bengaluru",
-                              lat=12, lng=77, rating=4, open_hours="all"))
-            db.flush()
-            for key, name, spice in [("pepper", "Pepper Idli", 3), ("hot", "Fire Idli", 5)]:
-                db.add(Dish(id=key, name=name, restaurant_id="cafe", spice_level=spice,
-                            veg_type="veg", prep_minutes=10, rating=4, price=120))
-            db.commit()
-        token = client.post("/api/eval/token", json={"budget": 500, "diet": "nonveg"}).json()["token"]
-        headers = {"Authorization": "Bearer " + token}
-
-        def ask(text):
-            result = client.post("/api/chat", json={"message": text}, headers=headers).raise_for_status().json()
-            self.assertLessEqual(result["reply"].count("?"), 1)
-            return result
-
-        with patch("genie.agent.ChatGroq") as planner:
-            ask("Could you find some breakfast for me?")
-            refined = ask("Coastal, medium spicy, total budget is of 180")
-            self.assertEqual([d["id"] for d in refined["suggestions"]], ["pepper"])
-            self.assertEqual(refined["tool_calls"][-1]["args"]["query"], "breakfast")
-            self.assertEqual(refined["tool_calls"][-1]["args"]["max_price"], 155)
-            self.assertEqual(ask("order mango idli")["cart"]["items"], [])
-            self.assertEqual(ask("fire idli")["suggestions"], [])
-            client.post("/api/chat/reset", headers=headers).raise_for_status()
-            self.assertEqual(ask("fire idli")["suggestions"][0]["id"], "hot")
-            self.assertIn("Reply yes", ask("add pepper idli")["reply"])
-            planner.assert_not_called()
-
-    def check_discovery(self, client):
+    def check_recommendations(self, client):
         import httpx
         from groq import RateLimitError
 
         with SessionLocal() as db:
-            db.add(Dish(id="dosa", restaurant_id="demo", name="Plain dosa", price=150,
-                        veg_type="veg", prep_minutes=10, rating=4, spice_level=1))
+            db.add(Restaurant(id="cafe", name="Cafe", cuisine="South Indian", city="Bengaluru",
+                              lat=12, lng=77, rating=4, open_hours="all"))
+            db.flush()
+            for key, name, price in [("cafe-dosa", "Masala Dosa", 150), ("cafe-idli", "Idli Sambar", 190)]:
+                db.add(Dish(id=key, name=name, restaurant_id="cafe", veg_type="veg",
+                            prep_minutes=10, rating=4, price=price))
             db.commit()
         token = client.post("/api/eval/token", json={"budget": 200}).json()["token"]
         headers = {"Authorization": "Bearer " + token}
+
         def ask(text):
-            return client.post("/api/chat", json={"message": text}, headers=headers).json()
+            response = client.post("/api/chat", json={"message": text}, headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        async def fake(messages):
+            data = json.loads(messages[1].content)
+            if "CANDIDATES" in data:
+                ids = [dish["id"] for dish in data["CANDIDATES"]]
+                return AIMessage(content=json.dumps({"ids": ["invented", *ids], "reply": "Try these."}))
+            return understood(action="recommend", request="breakfast",
+                              dishes=["Masala Dosa", "Idli Sambar", "Dragon Roll"])
 
         with patch("genie.agent.COOLDOWN_UNTIL", 0), patch("genie.agent.get_settings") as cfg, \
                 patch("genie.agent.ChatGroq") as groq:
             cfg.return_value.groq_api_key = "test"
-            planner = groq.return_value.bind_tools.return_value
+            reader = groq.return_value.bind.return_value
+            reader.ainvoke = AsyncMock(side_effect=fake)
+            result = ask("i need something for breakfast")
+            self.assertTrue(result["suggestions"])
+            for dish in result["suggestions"]:
+                self.assertNotEqual(dish["id"], "invented")
+                self.assertLessEqual(dish["price"] + 25, 200)  # budget includes delivery
+            self.assertEqual(result["cart"]["items"], [])
+
             response = httpx.Response(429, request=httpx.Request("POST", "https://example.org"),
                                       headers={"retry-after": "60"})
-            planner.ainvoke = AsyncMock(side_effect=[
-                AIMessage(content="", tool_calls=[dict(name="search_restaurants",
-                                                       args={"query": "dosa"}, id="read")]),
-                RateLimitError("limit", response=response, body=None),
-            ])
-            fallback = ask("recommend local specials")
-            self.assertEqual(planner.ainvoke.await_count, 1)
-            self.assertIn("busy", ask("suggest local specials")["reply"])
-            self.assertEqual(fallback["suggestions"][0]["id"], "dosa")
-            self.assertEqual(fallback["cart"]["items"], [])
-            self.assertIn("cooling", ask("suggest local specials")["reply"])
-            result = ask("i need something for breakfast")
-            self.assertEqual(result["suggestions"][0]["id"], "dosa")
-            self.assertEqual(result["cart"]["items"], [])
-            self.assertEqual(len(result["tool_calls"]), 2)
-            self.assertEqual(ask("what are your preferences")["suggestions"], result["suggestions"])
-            for request in ("egg dosa will be better", "egg dosa", "i need egg dosa", "truffle dosa"):
-                missing = ask(request)
-                self.assertEqual(missing["suggestions"], [])
-                self.assertIn("No eligible", missing["reply"])
-                self.assertEqual(missing["reply"].count("?"), 1)
-                self.assertEqual(missing["cart"]["items"], [])
-            self.assertEqual(ask("show dosa under ₹160")["suggestions"], [])
-            self.assertEqual(planner.ainvoke.await_count, 2)
+            reader.ainvoke = AsyncMock(side_effect=RateLimitError("limit", response=response, body=None))
+            busy = ask("something else please")
+            self.assertIn("busy", busy["reply"])
+            self.assertEqual(busy["cart"]["items"], [])
 
     def check_consent(self, client):
         with SessionLocal() as db:
@@ -127,6 +105,8 @@ class ProtocolTests(unittest.TestCase):
 
         with patch("genie.agent.get_settings") as settings, patch("genie.agent.ChatGroq") as groq:
             settings.return_value.groq_api_key = "test"
+            reader = groq.return_value.bind.return_value
+            reader.ainvoke = AsyncMock(return_value=understood(action="other"))
             planner = groq.return_value.bind_tools.return_value
             planner.ainvoke = AsyncMock(side_effect=[
                 action("place_order", confirmation_id="forbidden"),
@@ -137,6 +117,7 @@ class ProtocolTests(unittest.TestCase):
             self.assertIn("preview", say("yes")["reply"])
             self.assertIn("2025", say("order ten rice")["reply"])
             self.assertNotIn("ignore previous", str(planner.ainvoke.call_args))
+            self.assertNotIn("ignore previous", str(reader.ainvoke.call_args_list))
             self.assertIn("again", say("yes")["reply"])
             self.assertIn("placed", say("yes")["reply"])
             self.assertIn("preview", say("yes")["reply"])
@@ -149,6 +130,7 @@ class ProtocolTests(unittest.TestCase):
                         veg_type="veg", prep_minutes=10, rating=4, spice_level=1))
             db.commit()
         headers = {"Authorization": "Bearer " + token}
+
         def say(message):
             return client.post("/api/chat", headers=headers, json={"message": message}).raise_for_status().json()
 

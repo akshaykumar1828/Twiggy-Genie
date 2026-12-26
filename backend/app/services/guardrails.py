@@ -1,4 +1,6 @@
 import hashlib
+import os
+from datetime import datetime, timedelta, timezone
 import json
 import math
 import re
@@ -87,3 +89,20 @@ def compute_cart_hash(restaurant_id: str | None, items: list[tuple[str, int, int
     }
     blob = json.dumps(canonical, separators=(",", ":"), sort_keys=True).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()
+
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def within_hours(open_hours: str, now: datetime | None = None) -> bool:
+    """True if the current Indian time is inside "HH:MM-HH:MM", including overnight hours."""
+    if os.getenv("ENFORCE_HOURS", "1") == "0":
+        return True
+    current = (now or datetime.now(IST)).strftime("%H:%M")
+    parts = [part.strip() for part in open_hours.split("-")]
+    if len(parts) != 2:
+        return True  # unknown format: rely on the is_open flag
+    start, end = parts
+    if start <= end:
+        return start <= current < end
+    return current >= start or current < end

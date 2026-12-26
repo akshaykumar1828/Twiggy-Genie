@@ -33,7 +33,7 @@ async def chat(request: Request, payload: ChatRequest, user: User = Depends(get_
         result = await run_genie(*arguments(request, user, payload), trace)
         return {**result, "tool_calls": calls}
     except Exception as exc:
-        logging.error("Chat failed: %s", type(exc).__name__)
+        logging.exception("Chat failed")
         raise HTTPException(status_code=503, detail=FAILURE) from None
 
 
