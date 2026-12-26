@@ -33,6 +33,7 @@ class Plan(BaseModel):
     show_all: bool = False
     restaurant: str = ""
     _judge: tuple = PrivateAttr(default=None)
+    _below: int = PrivateAttr(default=None)
 
 
 def base_name(name):
@@ -109,6 +110,10 @@ Rules:
   not "spicy dessert".
 - Write reply in the language and script of MESSAGE only, not of earlier messages.
   Hinglish typed in English letters gets Hinglish in English letters.
+- CONTEXT.past_orders lists what the user ordered before. Only when they are vague
+  (greeting, hungry, "something good") use it as a taste hint: recommend a few dishes of
+  a similar style, not only the same ones, and say briefly that it is based on past
+  orders. It never overrides what they ask for now.
 - diet and allergens in CONTEXT are hard limits.
 - You cannot see which dishes are Jain friendly or which allergens they contain; the
   search filters that after you choose. Never say nothing is available for that reason.
@@ -185,6 +190,62 @@ def show_named_dishes(plan, message, context):
         plan.action, plan.dishes = "recommend", listed
 
 
+def apply_wishes(plan, message, context):
+    """Code checks on words whose meaning has a number behind it."""
+    wish = plan.request.casefold()
+    if re.search(r"\bcheap|\bbudget|\bsast", wish):
+        plan.sort_by = "price"
+    shown = context.get("displayed") or []
+    if shown and re.search(r"(?i)cheaper|expensive|sasta|sasti|meh[e]?nga", message):
+        plan.sort_by, plan._below = "price", shown[0]["price"]
+    mild = re.search(r"(less|not|no|mild)\W+(\w+\W+)?spic|\bmild\b", wish)
+    if "spicy" in wish and not mild and plan.min_spice is None:
+        plan.min_spice = 3
+
+
+ORDINALS = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2,
+            "fourth": 3, "4th": 3, "fifth": 4, "5th": 4}
+PICK = re.compile(r"(?i)^(?P<no>(?:no[ ,]+)+)?(?:please )?(?:add|order|take|i(?:'ll)? take|i want|i wanna choose)"
+                  r" (?:the )?(?P<which>" + "|".join(ORDINALS) + r")(?: one| option)?"
+                  r"(?: instead)?(?: to (?:my |the )?cart)?[.! \d]*$")
+
+
+async def choose_by_position(message, memory, cart, budget, delivery, call, preview):
+    """"Add the second one" refers to the cards on screen, so no model call is needed."""
+    found = PICK.match(message.strip())
+    cards = (memory or {}).get("cards")
+    if not found or not cards:
+        return None
+    index = ORDINALS[found["which"].casefold()]
+    if index >= len(cards):
+        return f"I showed {len(cards)} options. Which number did you mean?"
+    dish = cards[index]
+    replace = bool(found["no"]) or "instead" in message.casefold()
+    if cart["items"] and not replace and cart.get("restaurant_name") != dish["restaurant"]:
+        return (f"Your cart has items from {cart.get('restaurant_name')}. Say \"add the {found['which']} "
+                "one instead\" to replace them.")
+    if replace:
+        if dish["price"] + delivery > budget:
+            return "That dish is over your budget, so I left your cart unchanged."
+        for line in cart["items"]:
+            await call("update_cart_item", {"dish_id": line["dish_id"], "quantity": 0})
+    await call("add_to_cart", {"dish_id": dish["id"], "quantity": 1})
+    return await preview()
+
+
+def past_dishes(uid):
+    """The user's most ordered dishes, used only as a taste hint."""
+    from backend.app.database import SessionLocal
+    from backend.app.models import Order, OrderItem
+
+    with SessionLocal() as db:
+        rows = (db.query(OrderItem.dish_name).join(Order, Order.id == OrderItem.order_id)
+                .filter(Order.user_id == uid, Order.status != "CANCELLED")
+                .order_by(Order.created_at.desc()).limit(30).all())
+    names = [base_name(row[0]) for row in rows]
+    return sorted(dict.fromkeys(names), key=names.count, reverse=True)[:5]
+
+
 async def understand(model, invoke, message, context, history):
     listing = "\n".join(f"{name} | {veg}" for name, veg in menu().items())
     if context.get("diet") == "nonveg":
@@ -192,7 +253,7 @@ async def understand(model, invoke, message, context, history):
     turns = [{"user": t["request"][:240], "genie": t["response"][:240]} for t in history[-4:]]
     data = {"CONTEXT": context, "CONVERSATION": turns,
             "MESSAGE": message}
-    llm = model.bind(response_format={"type": "json_object"}, reasoning_effort="medium")
+    llm = model.bind(response_format={"type": "json_object"}, reasoning_effort="low")
     messages = [SystemMessage(content=f"{PROMPT}\nMENU:\n{listing}"),
                 HumanMessage(content=json.dumps(data, ensure_ascii=False))]
     plan = parse((await invoke(llm, messages)).content)
@@ -211,6 +272,7 @@ async def understand(model, invoke, message, context, history):
         plan = parse((await invoke(llm, messages + [retry])).content) or plan
         plan.veg_only = True
     show_named_dishes(plan, message, context)
+    apply_wishes(plan, message, context)
     plan.reply = safe_reply(plan.reply, context)
     plan._judge = (model, invoke, message)
     allowed = {"veg": {"veg"}, "jain": {"veg"}, "eggetarian": {"veg", "egg"}}.get(context.get("diet"))
@@ -308,6 +370,7 @@ async def search(plan, call, city, cart, budget, delivery, seen=()):
                     continue
                 for dish in venue["matching_dishes"]:
                     if ((wanted and base_name(dish["name"]) != wanted) or dish["price"] > room
+                            or (plan._below is not None and dish["price"] >= plan._below)
                             or (use_seen and dish["id"] in seen)):
                         continue
                     if use_spice and ((plan.min_spice is not None and dish["spice_level"] < plan.min_spice)
@@ -349,7 +412,10 @@ async def search(plan, call, city, cart, budget, delivery, seen=()):
     else:
         limit = max(1, min(plan.count or DEFAULT_CARDS, MAX_CARDS))
         depth = max(2, limit)
-        cards = [group[i] for i in range(depth) for group in groups if i < len(group)][:max(16, limit)]
+        cards = [group[i] for i in range(depth) for group in groups if i < len(group)][:max(9, limit)]
+    if not cards and plan._below is not None:
+        plan.reply = f"I don't have a matching option cheaper than Rs {plan._below}."
+        return [], filters
     if not cards:
         place = plan.restaurant.strip() or city
         plan.reply = (f"I couldn't find that {'at' if plan.restaurant else 'in'} {place} within your diet, allergy and budget limits. "

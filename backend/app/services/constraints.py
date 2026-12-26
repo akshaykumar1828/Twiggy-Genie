@@ -85,6 +85,5 @@ def reset_dialogue(db, uid):
     lock_user(db, uid)
     state = db.get(CheckoutState, uid)
     if state:
-        state.constraints = {k: v for k, v in state.constraints.items()
-                             if k not in ("dialogue", "last_turn", "search", "menu", "request", "budget")}
+        state.constraints = {k: v for k, v in state.constraints.items() if k in ("allergens", "diet")}
         db.commit()

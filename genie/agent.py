@@ -23,7 +23,7 @@ from backend.app.database import SessionLocal
 from backend.app.services.constraints import remember, recent_dialogue, save_dialogue, reset_dialogue
 from genie.ordering import edit, local_order, LESS
 from genie.client import connect
-from genie.understand import understand, search, base_name, words
+from genie.understand import understand, search, base_name, words, choose_by_position, past_dishes
 from genie.suggestions import build_recommendation, discover, rank, search_slots, ACTION
 
 READ = {"search_restaurants", "get_menu", "view_cart", "track_order", "order_history"}
@@ -429,6 +429,9 @@ async def respond(session, uid, city, message, trace, cards):
         memory = db.get(CheckoutState, uid).constraints.get("menu") if history else None
         saved = db.get(CheckoutState, uid).constraints.get("request") if history else None
     cart = await call("view_cart", {})
+    chosen = await choose_by_position(message, memory, cart, budget, DELIVERY, call, preview)
+    if chosen:
+        return chosen
     direct = await edit(text.rstrip(".!"), cart, budget, call, preview)
     if direct:
         return direct
@@ -442,6 +445,7 @@ async def respond(session, uid, city, message, trace, cards):
     context = model_context(city, budget, diet, allergens, cart, history, memory)
     context.pop("filters", None)  # old filters must not stick to a new request
     context["saved_request"] = saved
+    context["past_orders"] = past_dishes(uid)
     if memory:  # let the model see the facts of the dishes on screen
         keys = ("name", "restaurant", "price", "eta_minutes", "rating", "spice_level", "allergens")
         context["displayed"] = [dict(position=i, **{k: c.get(k) for k in keys})

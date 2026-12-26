@@ -435,6 +435,11 @@ export default function App() {
     return () => controller.abort()
   }, [place?.restaurant_lat, place?.restaurant_lng])
 
+  const signedIn = Boolean(user)
+  useEffect(() => {
+    if (signedIn) apiFetch('/api/chat/reset', { method: 'POST' }).catch(() => {})
+  }, [signedIn])
+
   if (loadingAuth) {
     return <div style={{ padding: 48, textAlign: 'center', color: '#6e6259' }}>Loading Twiggy Genie…</div>
   }
