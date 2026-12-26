@@ -14,3 +14,7 @@ results.json
 *.db
 groq-results.json
 local-results.json
+*.bak
+*.bak2
+.pytest_cache/
+eval_results.json
