@@ -163,6 +163,28 @@ RETRY = ('Do not judge availability yourself. Answer again with action "recommen
          '20 dishes that could fit; the search applies the diet and allergy filters.')
 
 
+def wants_veg(request):
+    text = re.sub(r"(?i)non[ -]?veg\w*", "", request)
+    return bool(re.search(r"(?i)\bveg(etarian|gie)?\b", text))
+
+
+def named_dishes(text):
+    return [d for d in menu() if re.search(rf"(?i)\b{re.escape(d)}\b", text)]
+
+
+def show_named_dishes(plan, message, context):
+    """A dish the user has no card for must be searched and shown, not just talked about."""
+    shown = {base_name(c["name"]) for c in context.get("displayed", []) if "name" in c}
+    asked = [d for d in named_dishes(message) if d not in shown]
+    listed = [d for d in named_dishes(plan.reply) if d not in shown]
+    editing = re.search(r"(?i)\b(add|order|remove|delete|replace|swap|cancel|track)\b", message)
+    negated = re.search(r"(?i)\b(no|not|don[’']?t|without|instead of|nahi)\b", message)
+    if asked and not editing and not negated:
+        plan.action, plan.dishes = "recommend", asked
+    elif plan.action == "reply" and len(listed) >= 2:
+        plan.action, plan.dishes = "recommend", listed
+
+
 async def understand(model, invoke, message, context, history):
     listing = "\n".join(f"{name} | {veg}" for name, veg in menu().items())
     if context.get("diet") == "nonveg":
@@ -170,7 +192,7 @@ async def understand(model, invoke, message, context, history):
     turns = [{"user": t["request"][:240], "genie": t["response"][:240]} for t in history[-4:]]
     data = {"CONTEXT": context, "CONVERSATION": turns,
             "MESSAGE": message}
-    llm = model.bind(response_format={"type": "json_object"})
+    llm = model.bind(response_format={"type": "json_object"}, reasoning_effort="medium")
     messages = [SystemMessage(content=f"{PROMPT}\nMENU:\n{listing}"),
                 HumanMessage(content=json.dumps(data, ensure_ascii=False))]
     plan = parse((await invoke(llm, messages)).content)
@@ -180,6 +202,15 @@ async def understand(model, invoke, message, context, history):
         plan = parse((await invoke(llm, messages + [HumanMessage(content=RETRY)])).content)
     if plan is None:
         return None
+    if wants_veg(plan.request):
+        plan.veg_only = True
+    if (plan.action == "recommend" and plan.veg_only and plan.dishes
+            and not any(menu().get(d) == "veg" for d in plan.dishes)):
+        # The restated request is vegetarian but every chosen dish is not.
+        retry = HumanMessage(content="The request is vegetarian. Answer again, choosing only veg dishes.")
+        plan = parse((await invoke(llm, messages + [retry])).content) or plan
+        plan.veg_only = True
+    show_named_dishes(plan, message, context)
     plan.reply = safe_reply(plan.reply, context)
     plan._judge = (model, invoke, message)
     allowed = {"veg": {"veg"}, "jain": {"veg"}, "eggetarian": {"veg", "egg"}}.get(context.get("diet"))
@@ -208,7 +239,8 @@ Never say or suggest that a candidate does not fit the diet or allergies.
 reply: friendly and natural, in the language and script of MESSAGE. At most 2 short
 sentences: name the pick with one reason taken from its fields, then ask one easy
 question. Compare two dishes only when their numbers really differ; equal numbers are
-not "more" or "less". Never describe taste, ingredients, portion size or heaviness.
+not "more" or "less". Never describe taste, ingredients, portion size or heaviness, and never offer extras or
+changes to a dish.
 If NOTE is not empty, say it first in your own words.
 Mention only dishes whose ids you return; the user cannot see the other candidates.
 Use only facts from CANDIDATES. eta_minutes is the delivery time."""
@@ -236,8 +268,9 @@ async def judge(plan, cards, limit, note=""):
         answer = json.loads(text[text.find("{"):text.rfind("}") + 1])
         by_id = {c["id"]: c for c in cards}
         chosen = [by_id[i] for i in dict.fromkeys(answer["ids"]) if i in by_id][:limit]
-        if plan.show_all:  # "all" means none may be dropped
+        if plan.show_all or plan.count:  # the user asked for that many
             chosen += [c for c in cards if c not in chosen]
+            chosen = chosen if plan.show_all else chosen[:limit]
         plan.reply = safe_reply(str(answer["reply"]), {})
         if chosen and all(dish.get("jain_friendly") for dish in chosen):
             plan.reply = drop_false_jain_claims(plan.reply)
@@ -269,7 +302,7 @@ async def search(plan, call, city, cart, budget, delivery, seen=()):
         room = full - cart["subtotal"] if use_cart else full
         groups, slow = [], []
         for wanted, venues in fetched:
-            found = []
+            found = {}  # one per restaurant and dish name: the data repeats names
             for venue in venues:
                 if use_cart and cart["items"] and venue["id"] != cart["restaurant_id"]:
                     continue
@@ -284,7 +317,11 @@ async def search(plan, call, city, cart, budget, delivery, seen=()):
                     if plan.max_eta is not None and dish["eta_minutes"] > plan.max_eta:
                         slow.append(item)
                     else:
-                        found.append(item)
+                        key = (venue["id"], item["name"])
+                        kept = found.get(key)
+                        if not kept or (item["price"], -item["rating"]) < (kept["price"], -kept["rating"]):
+                            found[key] = item
+            found = list(found.values())
             sign = -1 if plan.sort_by == "rating" else 1
             found.sort(key=lambda d: (sign * d[plan.sort_by], d["eta_minutes"], d["id"]))
             if found:
