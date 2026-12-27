@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, PrivateAttr, ValidationError
 # Point this at the dataset used to seed your database.
 MENU_PATH = Path(os.getenv("MENU_PATH", "data/dishes.json"))
 LOGGER = logging.getLogger(__name__)
-DEFAULT_CARDS, MAX_CARDS = 3, 10  # when no number is asked; readability cap
+DEFAULT_CARDS, MAX_CARDS = 6, 10  # when no number is asked; readability cap
 VARIANT = re.compile(r"\s*\((?:Combo|Large|Regular|Special)\)$")
 
 
@@ -537,6 +537,22 @@ async def judge(plan, cards, limit, note=""):
         return cards[:limit]
 
 
+def diversify(first, pool, limit):
+    """Keep the top pick, then prefer new dishes from new restaurants."""
+    cards = list(first[:1])
+    ordered = first[1:] + pool
+    for new_dish, new_venue in ((True, True), (True, False), (False, True), (False, False)):
+        for card in ordered:
+            if len(cards) >= limit:
+                return cards
+            if (card in cards
+                    or (new_dish and base_name(card["name"]) in {base_name(c["name"]) for c in cards})
+                    or (new_venue and card["restaurant"] in {c["restaurant"] for c in cards})):
+                continue
+            cards.append(card)
+    return cards
+
+
 async def search(plan, call, city, cart, budget, delivery, seen=()):
     """Fetch the chosen dishes through MCP and apply the numeric limits."""
     if plan.max_price is not None:
@@ -609,7 +625,8 @@ async def search(plan, call, city, cart, budget, delivery, seen=()):
     else:
         limit = max(1, min(plan.count or DEFAULT_CARDS, MAX_CARDS))
         depth = max(2, limit)
-        cards = [group[i] for i in range(depth) for group in groups if i < len(group)][:max(9, limit)]
+        pool = [group[i] for i in range(depth) for group in groups if i < len(group)]
+        cards = pool[:max(9, limit)]
     if not cards and plan._below is not None:
         plan.reply = f"I don't have a matching option cheaper than Rs {plan._below}."
         return [], filters
@@ -624,6 +641,8 @@ async def search(plan, call, city, cart, budget, delivery, seen=()):
                           f"{quick['eta_minutes']} minutes. Tell me if a longer wait is okay.")
         return [], filters
     chosen = await judge(plan, cards, limit, note) if plan._judge else cards[:limit]
+    if chosen and not plan.show_all:
+        chosen = diversify(chosen, pool, limit)
     if cart_note:
         plan.reply = f"{cart_note} {plan.reply}"
     if plan.show_all and len(groups) > limit:
