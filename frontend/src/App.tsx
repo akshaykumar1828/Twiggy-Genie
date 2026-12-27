@@ -1,3 +1,5 @@
+import McpCard from './McpCard'
+import './chat-theme.css'
 import { Bag, Pick, Reply } from './Reply'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -911,6 +913,7 @@ export default function App() {
               </div>
             </form>
           )}
+          {tab === 'profile' && <McpCard />}
         </main>
 
         <aside className="sidebar">
