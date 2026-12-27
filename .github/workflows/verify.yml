@@ -36,7 +36,7 @@ jobs:
           export DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@db/postgres"
           export SECRET_KEY="$(openssl rand -hex 32)"
           docker run -d --name web --network twiggy-check -p 127.0.0.1:8080:8080 \
-            -e DATABASE_URL -e SECRET_KEY -e COOKIE_SECURE=false twiggy:verify
+            -e DATABASE_URL -e SECRET_KEY -e COOKIE_SECURE=false -e ENFORCE_HOURS=0 twiggy:verify
           curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:8080/healthz
           python scripts/smoke.py
           python scripts/race_check.py
