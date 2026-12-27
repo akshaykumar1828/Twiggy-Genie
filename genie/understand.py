@@ -321,6 +321,33 @@ async def basic_reply(message, call, city, cart, budget, delivery):
             cards, {"city": city})
 
 
+def diet_block_message(diet):
+    name = {"veg": "vegetarian"}.get(diet, diet)
+    return (f"I'm keeping to {name} food for you right now. If you told me that in this chat, say "
+            '"I am non veg" to lift it; if it is your profile setting, change it under Edit profile.')
+
+
+def settle_request(plan, message, context):
+    """Code checks for requests the model tends to carry over wrongly."""
+    # A friend's Jain wish ends when the user asks for themselves.
+    if not re.search(r"(?i)\bjain\b", message) and re.search(r"(?i)\b(mujhe|mere liye|for me|i want|i am|i'm)\b", message):
+        plan.request = re.sub(r"(?i)\bjain\b[- ]?(friendly)?", "", plan.request)
+    # "show me chicken" is a fresh request: nothing earlier may narrow it.
+    asked = re.fullmatch(r"(?i)\W*(?:show me|i want|give me|get me)\s+(?:some )?([a-z]+)(?: please| dishes| options)?\W*",
+                         message)
+    if asked:
+        word = asked[1].casefold()
+        dishes = [d for d in menu() if word in words(d)]
+        if dishes:
+            plan.action, plan.request, plan.restaurant = "recommend", f"some {word}", ""
+            plan.veg_only = plan.more = False
+            plan.min_spice = plan.max_spice = plan.max_price = plan.max_eta = None
+            plan.dishes, plan.reply = dishes[:8], "Here is what I found."
+    diet = context.get("diet")
+    if plan.action == "reply" and diet in ("veg", "jain", "eggetarian") and "edit profile" in plan.reply.casefold():
+        plan.reply = diet_block_message(diet)
+
+
 async def understand(model, invoke, message, context, history):
     listing = "\n".join(f"{name} | {veg}" for name, veg in menu().items())
     if context.get("diet") == "nonveg":
@@ -357,6 +384,7 @@ async def understand(model, invoke, message, context, history):
     if not re.search(r"(?i)\b(all|everything|sab|saare)\b", message):
         plan.show_all = False
     show_named_dishes(plan, message, context)
+    settle_request(plan, message, context)
     apply_wishes(plan, message, context)
     plan.reply = keep_language(message, plan.reply, "What are you in the mood for: something light or something filling?")
     open_with_past_order(plan, message, context)
@@ -365,10 +393,8 @@ async def understand(model, invoke, message, context, history):
     allowed = {"veg": {"veg"}, "jain": {"veg"}, "eggetarian": {"veg", "egg"}}.get(context.get("diet"))
     if plan.action == "recommend" and allowed and plan.dishes:
         if all(menu().get(d) not in allowed for d in plan.dishes if d in menu()):
-            diet = {"veg": "vegetarian"}.get(context["diet"], context["diet"])
             plan.action, plan.dishes, plan.veg_only = "reply", [], False
-            plan.reply = (f"Your profile is set to {diet}, so I can't show that. "
-                          "You can change it under Edit profile.")
+            plan.reply = diet_block_message(context["diet"])
     plan.dishes = [d for d in dict.fromkeys(plan.dishes)
                    if d in menu() and (not plan.veg_only or menu()[d] == "veg")][:20 if plan.show_all or context.get("diet") == "jain" or context.get("allergens") else 8]
     if plan.restaurant and not plan.dishes:
