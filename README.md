@@ -2,16 +2,21 @@
 
 A food ordering agent for six Indian cities. Order in plain English or Hinglish, in Twiggy's own web chat or from any MCP client, with diet, allergy and budget rules checked by the server.
 
-Live app: _add URL after deploying_
+Live app: https://twiggy-genie-mvlt.onrender.com (free hosting: the first visit can take a minute, and data may reset)
 
 ## Features
 
 - **Accounts:** sign up, log in, and a profile with address, diet (veg, Jain, eggetarian, non-veg), allergens and a default budget.
-- **Genie chat:** recommends from real open dishes, asks a question when the request is vague, follows up ("make it veg", "something cheaper") and shows its tool calls.
+- **Genie chat:** recommends from real open dishes, asks when the request is vague, and replies in English or Hinglish.
+- **Follow-ups:** "make it veg", "something cheaper", "show me 5 options", "add the first one", "no, add the second one".
+- **Past orders:** a vague "I'm hungry" gets a suggestion based on what you ordered before, and the sidebar offers "Order again".
+- **Diet in chat:** "I am vegetarian" is enforced until you say "I am non veg". "Jain food for my friend" applies to that request only, and your profile is not changed.
+- **New chat:** starts a fresh conversation but keeps stated allergies and diet.
 - **Safe checkout:** a preview, an explicit "yes", and a second "yes" above ₹2,000.
 - **Browse:** search and filters, sort by price or distance, closed restaurants listed last.
-- **Cart and orders:** itemised bill with distance, order again, and live status updates.
+- **Cart and orders:** itemised bill with distance, and live status updates.
 - **Other AI apps:** the Profile page shows the MCP address and your access token.
+- **When the model is busy:** an optional backup model, then a basic keyword search.
 
 ## Stack
 
@@ -31,6 +36,8 @@ copy .env.example .env            # macOS/Linux: cp
 | `SECRET_KEY` | 32 characters or more |
 | `GROQ_API_KEY` | your Groq key |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` |
+| `GROQ_BACKUP_MODEL` | optional, e.g. `openai/gpt-oss-20b`, tried once when rate limited |
+| `PUBLIC_ORIGIN` | the site's address when deployed, so outside MCP clients are accepted |
 
 Put `dishes.json`, `restaurants.json` and `intents.json` in `data/`, then load 120 restaurants and 3,000 dishes:
 
@@ -100,5 +107,7 @@ The evaluation runs 25 of the 40 sample intents through the real chat API and Gr
 - Clearing the cart forgets allergies mentioned only in chat.
 - Replies can add details the data does not contain, such as portion size.
 - When Groq is unavailable, Genie falls back to basic keyword matches.
+- The Profile page token is your sign-in token; it cannot be revoked separately.
+- The evaluation figures were measured before the last chat fixes.
 - Latitude and longitude typed in the forms are not saved yet.
 - Distance is straight-line, and delivery is simulated.
