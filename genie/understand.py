@@ -1,4 +1,5 @@
 """LLM query understanding. The model decides what the user means; code enforces limits."""
+import difflib
 import json
 import logging
 import os
@@ -211,8 +212,88 @@ PICK = re.compile(r"(?i)^(?P<no>(?:no[ ,]+)+)?(?:please )?(?:add|order|take|i(?:
                   r"(?: instead)?(?: to (?:my |the )?cart)?[.! \d]*$")
 
 
+ADD_NAMED = re.compile(r"(?i)^(?:please |also |and |now |can you |ok |okay |yes |sure |then )*(?:add|order) (?:also )?(?P<items>[a-z0-9, ]+?)"
+                       r"(?: too| also| as well)?(?: to (?:my |the )?cart)?[.!? ]*$")
+NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
+
+
+async def add_from_same_restaurant(message, cart, budget, delivery, call, preview):
+    """"add dosa" with a filled cart means: from the restaurant already in the cart."""
+    found = ADD_NAMED.match(message.strip())
+    if not found or not cart["items"]:
+        return None
+    vocabulary = {word for dish in menu() for word in words(dish)}
+    wanted = []
+    for part in re.split(r",| and ", found["items"].casefold()):
+        tokens, quantity = part.split(), 1
+        if tokens and (tokens[0].isdigit() or tokens[0] in NUMBERS):
+            quantity = NUMBERS.get(tokens[0]) or int(tokens[0])
+            tokens = tokens[1:]
+        terms = []
+        for token in tokens:  # tolerate spellings such as "idly" or "dosas"
+            close = difflib.get_close_matches(token, vocabulary, n=1, cutoff=0.7)
+            if not close:
+                return None  # not a dish name: leave it to the normal flow
+            terms.append(close[0])
+        if not terms or not 1 <= quantity <= 20:
+            return None
+        wanted.append((" ".join(tokens), terms, quantity))
+
+    spent, picks, problems = cart["subtotal"] + delivery, [], []
+    for label, terms, quantity in wanted:
+        result = await call("search_restaurants",
+                            {"dish_terms": terms, "open_only": True, "limit": 50, "max_price": budget})
+        here = [d for v in result["restaurants"] if v["id"] == cart["restaurant_id"] for d in v["matching_dishes"]]
+        fits = [d for d in here if spent + d["price"] * quantity <= budget]
+        if fits:
+            dish = max(fits, key=lambda d: (d["rating"], -d["price"]))
+            spent += dish["price"] * quantity
+            picks.append((dish, quantity))
+        elif here:
+            problems.append(f"{label} would take you over your Rs {budget} budget")
+        else:
+            problems.append(f"I found no {label} at {cart['restaurant_name']} within your limits")
+    if problems:
+        return ("; ".join(problems) + f". Your cart from {cart['restaurant_name']} is unchanged. "
+                "You can raise your budget in Profile.")
+    for dish, quantity in picks:
+        await call("add_to_cart", {"dish_id": dish["id"], "quantity": quantity})
+    return await preview()
+
+
+ADD_SHOWN = re.compile(r"(?i)^(?:(?:ok|okay|yes|sure|please|and|then|now)[, ]+)*(?:add|order) (?:both|these|those|them|all)"
+                       r"(?: (?:of )?(?:them|these|those))?(?: (?:two|three|four|five|2|3|4|5|both|all))?"
+                       r"(?: dishes| items)?(?: too| also| please)?[.! ]*$")
+
+
+async def add_all_shown(message, cards, cart, budget, delivery, call, preview):
+    """"add these two": every shown dish that one restaurant can deliver together."""
+    if not ADD_SHOWN.match(message.strip()) or not cards:
+        return None
+    venue = cart.get("restaurant_name") if cart["items"] else cards[0]["restaurant"]
+    inside = {line["dish_id"] for line in cart["items"]}
+    picks = [c for c in cards if c["restaurant"] == venue and c["id"] not in inside]
+    others = [c["name"] for c in cards if c["restaurant"] != venue]
+    total = cart["subtotal"] + sum(c["price"] for c in picks) + delivery
+    if total > budget:
+        return (f"Together that would be Rs {total}, over your Rs {budget} budget, so I left your cart "
+                "unchanged. Pick one, or raise your budget in Profile.")
+    for dish in picks:
+        await call("add_to_cart", {"dish_id": dish["id"], "quantity": 1})
+    if not picks:
+        return "Those from this restaurant are already in your cart."
+    note = f" I left out {', '.join(others)}: an order can only come from {venue}." if others else ""
+    return await preview() + note
+
+
 async def choose_by_position(message, memory, cart, budget, delivery, call, preview):
     """"Add the second one" refers to the cards on screen, so no model call is needed."""
+    added = await add_from_same_restaurant(message, cart, budget, delivery, call, preview)
+    if added:
+        return added
+    added = await add_all_shown(message, (memory or {}).get("cards"), cart, budget, delivery, call, preview)
+    if added:
+        return added
     found = PICK.match(message.strip())
     cards = (memory or {}).get("cards")
     if not found or not cards:
