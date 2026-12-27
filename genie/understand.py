@@ -108,7 +108,7 @@ Rules:
 - If the user names a new meal or dish, or rejects an earlier one, drop the old one,
   along with its spice and price settings unless repeated. Dessert after spicy food is
   not "spicy dessert".
-- Write reply in the language and script of MESSAGE only, not of earlier messages.
+- Write reply in LANGUAGE only, whatever earlier messages used. No slang such as "bhai".
   Hinglish typed in English letters gets Hinglish in English letters.
 - CONTEXT.past_orders lists what the user ordered before. Only when they are vague
   (greeting, hungry, "something good") use it as a taste hint: recommend a few dishes of
@@ -246,12 +246,37 @@ def past_dishes(uid):
     return sorted(dict.fromkeys(names), key=names.count, reverse=True)[:5]
 
 
+HINDI = re.compile(r"(?i)\b(kya|hai|hain|chahiye|kuch|mujhe|khana|nahi|karo|accha|acha|batao|wala|bhi|dedo|sasta|"
+                   r"teekha|raat|liye|aaj|abhi|thoda|yaar|bhai|chahta|chahti|dikhao|tike|theek|haan|bolo|aur|bhook)\b"
+                   r"|[\u0900-\u097F]")
+
+
+def language(message):
+    return "Hinglish" if HINDI.search(message) else "English"
+
+
+def keep_language(message, reply, fallback):
+    """Code guard: an English message never gets a Hinglish reply."""
+    wrong = language(message) == "English" and len(HINDI.findall(reply)) >= 2
+    return fallback if wrong else reply
+
+
+def open_with_past_order(plan, message, context):
+    """A vague opener gets a suggestion drawn from earlier orders."""
+    vague = re.fullmatch(r"(?i)\W*(hi|hii+|hello|hey)?[, ]*(there)?[, ]*((i[’']?m|i am)?\s*(really |very |so )?hungry"
+                         r"|(i want |i need )?something (good|nice|tasty))?\W*", message)
+    past = context.get("past_orders")
+    if vague and past and plan.action == "reply" and language(message) == "English":
+        plan.reply = (f"You've ordered {past[0]} before. Would you like something along those lines, "
+                      "or something different today?")
+
+
 async def understand(model, invoke, message, context, history):
     listing = "\n".join(f"{name} | {veg}" for name, veg in menu().items())
     if context.get("diet") == "nonveg":
         context = {**context, "diet": "no restriction"}
     turns = [{"user": t["request"][:240], "genie": t["response"][:240]} for t in history[-4:]]
-    data = {"CONTEXT": context, "CONVERSATION": turns,
+    data = {"CONTEXT": context, "CONVERSATION": turns, "LANGUAGE": language(message),
             "MESSAGE": message}
     llm = model.bind(response_format={"type": "json_object"}, reasoning_effort="low")
     messages = [SystemMessage(content=f"{PROMPT}\nMENU:\n{listing}"),
@@ -273,6 +298,8 @@ async def understand(model, invoke, message, context, history):
         plan.veg_only = True
     show_named_dishes(plan, message, context)
     apply_wishes(plan, message, context)
+    plan.reply = keep_language(message, plan.reply, "What are you in the mood for: something light or something filling?")
+    open_with_past_order(plan, message, context)
     plan.reply = safe_reply(plan.reply, context)
     plan._judge = (model, invoke, message)
     allowed = {"veg": {"veg"}, "jain": {"veg"}, "eggetarian": {"veg", "egg"}}.get(context.get("diet"))
@@ -299,7 +326,7 @@ meal, mood, occasion, urgency, price. Leave out poor fits, even if that leaves n
 Every candidate has already passed the server's diet and allergy filters, Jain included.
 Never say or suggest that a candidate does not fit the diet or allergies.
 reply: friendly and natural, in the language and script of MESSAGE. At most 2 short
-sentences: name the pick with one reason taken from its fields, then ask one easy
+sentences in LANGUAGE: name the pick with one reason taken from its fields, then ask one easy
 question. Compare two dishes only when their numbers really differ; equal numbers are
 not "more" or "less". Never describe taste, ingredients, portion size or heaviness, and never offer extras or
 changes to a dish.
@@ -319,7 +346,7 @@ async def judge(plan, cards, limit, note=""):
     """Let the model check the real results and word the answer."""
     model, invoke, message = plan._judge
     keys = ("id", "name", "restaurant", "price", "eta_minutes", "rating", "spice_level", "allergens", "veg_type", "jain_friendly")
-    data = {"MESSAGE": message, "REQUEST": plan.request or message, "HOW_MANY": limit, "NOTE": note,
+    data = {"MESSAGE": message, "REQUEST": plan.request or message, "HOW_MANY": limit, "NOTE": note, "LANGUAGE": language(message),
             "CANDIDATES": [{k: c.get(k) for k in keys} for c in cards]}
     try:
         response = await invoke(model.bind(temperature=0.2, response_format={"type": "json_object"}), [
@@ -334,6 +361,7 @@ async def judge(plan, cards, limit, note=""):
             chosen += [c for c in cards if c not in chosen]
             chosen = chosen if plan.show_all else chosen[:limit]
         plan.reply = safe_reply(str(answer["reply"]), {})
+        plan.reply = keep_language(message, plan.reply, "Here are a few that fit. Which one would you like?")
         if chosen and all(dish.get("jain_friendly") for dish in chosen):
             plan.reply = drop_false_jain_claims(plan.reply)
         return chosen
