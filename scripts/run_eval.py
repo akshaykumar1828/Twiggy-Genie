@@ -100,7 +100,7 @@ def ask(client, headers, text, waits=3):
         if response.status_code != 200:
             raise RuntimeError(f"HTTP {response.status_code}: {response.text[:200]}")
         body = response.json()
-        if not any(word in body["reply"] for word in ("Genie is busy", "cooling down")):
+        if not any(word in body["reply"] for word in ("Genie is busy", "AI is busy", "cooling down")):
             return {**body, "seconds": seconds}
         print("    Groq is busy, waiting 70s...")
         time.sleep(70)

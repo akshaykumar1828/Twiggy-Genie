@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from groq import RateLimitError
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field, PrivateAttr, ValidationError
 
@@ -271,6 +272,55 @@ def open_with_past_order(plan, message, context):
                       "or something different today?")
 
 
+async def with_backup_model(model, messages):
+    """On a rate limit, try once on a second model (limits are counted per model)."""
+    try:
+        return await model.ainvoke(messages)
+    except RateLimitError:
+        backup = os.getenv("GROQ_BACKUP_MODEL")
+        if not backup:
+            raise
+        LOGGER.warning("Rate limited, trying %s", backup)
+        return await model.bind(model=backup).ainvoke(messages)
+
+
+FOOD_ASK = re.compile(r"(?i)\b(food|meal|breakfast|lunch|dinner|dessert|snacks?|khana)\b")
+COUNT_ASK = re.compile(r"(?i)\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(\w+\s+){0,2}?"
+                       r"(options?|items?|dishes|choices|suggestions)\b|\b(just|only) (one|\d)\b")
+
+
+async def basic_reply(message, call, city, cart, budget, delivery):
+    """Keyword search used only while the AI model is unavailable."""
+    if re.search(r"(?i)\b(track|cancel|status|where is my order)\b", message):
+        return "The AI is busy. Please use the Orders tab for this.", [], {}
+    room = budget - delivery - cart["subtotal"]
+    filters = {"city": city, "open_only": True, "limit": 50, "max_price": max(room, 0)}
+    typed = set(re.findall(r"\w+", message.casefold())) - {"veg", "food", "the", "a"}
+    names = named_dishes(message) or [d for d in menu() if typed & set(words(d))]
+    if re.search(r"(?i)\bveg(etarian)?\b", re.sub(r"(?i)non[ -]?veg\w*", "", message)):
+        names = [d for d in (names or menu()) if menu()[d] == "veg"]
+    best = {}
+    for term in names[:6] or [None]:
+        query = {**filters, "dish_terms": words(term)} if term else filters
+        result = await call("search_restaurants", query) if room > 0 else {"restaurants": []}
+        for venue in result["restaurants"]:
+            if cart["items"] and venue["id"] != cart["restaurant_id"]:
+                continue
+            for dish in venue["matching_dishes"]:
+                name = base_name(dish["name"])
+                if (term and name != term) or dish["price"] > room:
+                    continue
+                if "spicy" in message.casefold() and dish["spice_level"] < 3:
+                    continue
+                if name not in best or dish["rating"] > best[name]["rating"]:
+                    best[name] = dict(dish, restaurant=venue["name"])
+    cards = sorted(best.values(), key=lambda d: (-d["rating"], d["price"]))[:DEFAULT_CARDS]
+    if not cards:
+        return "The AI is busy and I found no simple match. Try a dish name or use Browse.", [], {}
+    return ('The AI is busy, so these are basic menu matches. Say "add the first one" to order.',
+            cards, {"city": city})
+
+
 async def understand(model, invoke, message, context, history):
     listing = "\n".join(f"{name} | {veg}" for name, veg in menu().items())
     if context.get("diet") == "nonveg":
@@ -296,6 +346,16 @@ async def understand(model, invoke, message, context, history):
         retry = HumanMessage(content="The request is vegetarian. Answer again, choosing only veg dishes.")
         plan = parse((await invoke(llm, messages + [retry])).content) or plan
         plan.veg_only = True
+    if (plan.action == "reply" and not context.get("displayed") and FOOD_ASK.search(message)
+            and not re.search(r"(?i)\b(order status|track|cancel|have|is there)\b", message)):
+        retry = HumanMessage(content='This is a food request. Answer again with action "recommend" and dishes.')
+        again = parse((await invoke(llm, messages + [retry])).content)
+        plan = again if again and again.dishes else plan
+        plan.veg_only = plan.veg_only or wants_veg(plan.request)
+    if not COUNT_ASK.search(message):
+        plan.count = None
+    if not re.search(r"(?i)\b(all|everything|sab|saare)\b", message):
+        plan.show_all = False
     show_named_dishes(plan, message, context)
     apply_wishes(plan, message, context)
     plan.reply = keep_language(message, plan.reply, "What are you in the mood for: something light or something filling?")
@@ -397,6 +457,8 @@ async def search(plan, call, city, cart, budget, delivery, seen=()):
                 if use_cart and cart["items"] and venue["id"] != cart["restaurant_id"]:
                     continue
                 for dish in venue["matching_dishes"]:
+                    if re.search(r"(?i)\bjain\b", plan.request) and not dish.get("jain_friendly", True):
+                        continue
                     if ((wanted and base_name(dish["name"]) != wanted) or dish["price"] > room
                             or (plan._below is not None and dish["price"] >= plan._below)
                             or (use_seen and dish["id"] in seen)):

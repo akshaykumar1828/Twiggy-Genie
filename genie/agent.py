@@ -23,6 +23,7 @@ from backend.app.database import SessionLocal
 from backend.app.services.constraints import remember, recent_dialogue, save_dialogue, reset_dialogue
 from genie.ordering import edit, local_order, LESS
 from genie.client import connect
+from genie.understand import basic_reply
 from genie.understand import understand, search, base_name, words, choose_by_position, past_dishes
 from genie.suggestions import build_recommendation, discover, rank, search_slots, ACTION
 
@@ -453,7 +454,11 @@ async def respond(session, uid, city, message, trace, cards):
     try:
         plan = await understand(model, invoke, message, context, history)
     except ProviderUnavailable:
-        return "Genie is busy. Please retry shortly or use Browse."
+        answer, found, filters = await basic_reply(message, call, city, cart, budget, DELIVERY)
+        cards.extend(found)
+        with SessionLocal() as db:
+            save_dialogue(db, uid, message, answer, filters, menu=menu_memory(cards, filters) or None)
+        return answer
 
     if plan and plan.action != "other":
         filters = {}
@@ -533,7 +538,8 @@ or negations use clarify. For new searches use search_restaurants. Do not assume
     if last_search is not None and uid not in PENDING:
         cards.extend(rank(last_search, cart, budget))
         if not cards:
-            result["answer"] = "No eligible results for these filters. What would you like to change?"
+            result["answer"] = (f"No eligible results within your \u20b9{budget} budget, including delivery, and your diet. "
+                               "What would you like to change?")
         elif not browsing:
             result["answer"] = "Here are the menu matches. Which would you like to add?"
     elif result["answer"].count("?") > 1:

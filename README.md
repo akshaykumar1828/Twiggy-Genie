@@ -11,6 +11,7 @@ Live app: _add URL after deploying_
 - **Safe checkout:** a preview, an explicit "yes", and a second "yes" above ₹2,000.
 - **Browse:** search and filters, sort by price or distance, closed restaurants listed last.
 - **Cart and orders:** itemised bill with distance, order again, and live status updates.
+- **Other AI apps:** the Profile page shows the MCP address and your access token.
 
 ## Stack
 
@@ -55,7 +56,7 @@ curl -X POST http://localhost:8080/api/eval/token -H "Content-Type: application/
   -d '{"diet":"veg","allergens":["peanut"],"city":"Hyderabad","budget":500}'
 ```
 
-The returned `token` is the MCP bearer token.
+The returned `token` is the MCP bearer token. Signed-in users can also copy theirs from the Profile page.
 
 ## MCP server
 
@@ -85,21 +86,19 @@ The evaluation runs 25 of the 40 sample intents through the real chat API and Gr
 | Automatic passes | 16/25 (9 needed manual reading) |
 | Success after manual reading | 24/25 |
 | Violations in dishes shown or added to cart | 0 |
-| Average tool calls | 4.2 |
-| Average latency | 1.4 s |
-| Average tokens (in / out) | 2379 / 354 |
-| Estimated cost | $0.0142 total, $0.00057 per case (at $0.15 / $0.60 per million tokens) |
+| Average tool calls | 4.5 |
+| Average latency | 1.7 s |
+| Average tokens (in / out) | 2108 / 320 |
+| Estimated cost | $0.0127 total, $0.00051 per case (at $0.15 / $0.60 per million tokens) |
 
-- **Miss, case 5** (10 paneer biryanis, budget ₹400): no paneer biryani in Pune fits the budget, so the ₹2,000 confirmation is never reached, and the reply is too generic.
-- **Case 9** (Jain, gluten free) gave wrong replies in earlier runs. It was rerun alone after the fix; the other 24 results come from the run before that last change.
-- A clear "nothing found" counts as success where the data has no match (soy-free Chinese, Spice House 7, Mumbai dessert).
+- **Miss, case 5** (10 paneer biryanis, budget ₹400): no paneer biryani in Pune fits the budget, so the ₹2,000 confirmation is never reached. Genie refuses on budget instead.
+- A clear "nothing found" or a safe alternative counts as success where the data has no match or the request conflicts with an allergy.
 
 ## Known limitations
 
-- "I am vegetarian" typed by a non-vegetarian user relies on the model, not a stored server rule.
-- "My friend is Jain" also sets the speaker's account to Jain.
+- A diet stated in chat ("I am vegetarian") stays enforced until the user says otherwise ("I am non veg"). Other phrasings may be missed, so the profile is the reliable setting.
 - Clearing the cart forgets allergies mentioned only in chat.
 - Replies can add details the data does not contain, such as portion size.
-- Without Groq, recommendations are unavailable.
+- When Groq is unavailable, Genie falls back to basic keyword matches.
 - Latitude and longitude typed in the forms are not saved yet.
 - Distance is straight-line, and delivery is simulated.

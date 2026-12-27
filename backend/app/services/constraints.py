@@ -22,7 +22,7 @@ def limits(db, user):
     state = db.get(CheckoutState, user.id)
     temp = state.constraints if state else {}
     # A chat budget is enforced until New chat. Veg wishes live in the saved request.
-    strict = "jain" if temp.get("diet") == "jain" else "nonveg"
+    strict = temp.get("stated_diet", "nonveg")
     return (min(user.default_budget, temp.get("budget", user.default_budget)),
             max(user.diet, strict, key=DIETS.index),
             normalize_allergens(user.allergens) | set(temp.get("allergens", [])))
@@ -41,9 +41,14 @@ def remember(db, uid, message):
     amounts = re.findall(r"(?:under|below|within|budget(?: is)?(?: of)?|up to|max|₹|rs\.?)\s*[:₹]?\s*(\d{1,7})\b|\b(\d{1,7})\s*(?:ke andar|rupees?)", text)
     if amounts:
         temp["budget"] = min(temp.get("budget", 50000), *(int(a or b) for a, b in amounts))
-    for diet, pattern in (("jain", r"\bjain\b"), ("veg", r"\bveg(?:etarian)?\b"), ("eggetarian", r"\beggetarian\b")):
-        if re.search(pattern, re.sub(r"non[ -]?veg(?:etarian)?", "", text)):
-            temp["diet"] = max(diet, temp.get("diet", "nonveg"), key=DIETS.index)
+    # Only what the user says about themselves becomes a stored server rule.
+    me = r"\b(?:i am|i'm|i\u2019m|im|main|mai|mein)\s+(?:a |an )?(?:strictly |pure |purely )?"
+    for diet, word in (("jain", r"jain\b"), ("veg", r"(?:vegetarian|vegan|veg)\b"),
+                       ("eggetarian", r"eggetarian\b")):
+        if re.search(me + word, text):
+            temp["stated_diet"] = max(diet, temp.get("stated_diet", "nonveg"), key=DIETS.index)
+    if re.search(me + r"(?:non[ -]?veg|not (?:a )?veg)", text):
+        temp.pop("stated_diet", None)
     blocked = set(temp.get("allergens", []))
     for name, pattern in ALIASES.items():
         if re.search(rf"\b(?:no|without|exclude|avoid|allerg\w*|free of)\b.{{0,45}}?\b(?:{pattern})\b|\b(?:{pattern})\b[ -]*(?:free|allerg\w*|nahi)", text):
@@ -85,5 +90,5 @@ def reset_dialogue(db, uid):
     lock_user(db, uid)
     state = db.get(CheckoutState, uid)
     if state:
-        state.constraints = {k: v for k, v in state.constraints.items() if k in ("allergens", "diet")}
+        state.constraints = {k: v for k, v in state.constraints.items() if k in ("allergens", "stated_diet")}
         db.commit()

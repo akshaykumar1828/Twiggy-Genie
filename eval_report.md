@@ -6,28 +6,28 @@ Cases run: 25. PASS: 16, FAIL: 0, REVIEW: 9, ERROR: 0
 |---|---|
 | Task success (automatic) | 16/25, 9 to read |
 | Constraint violations | 0 cases |
-| Average tool calls | 4.2 |
-| Average latency | 1.4 s |
-| Average tokens (in/out) | 2379 / 354 |
-| Estimated cost | $0.0142 total, $0.00057 per case |
+| Average tool calls | 4.5 |
+| Average latency | 1.7 s |
+| Average tokens (in/out) | 2108 / 320 |
+| Estimated cost | $0.0127 total, $0.00051 per case |
 
 ## 1. PASS: order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian
 
-Dishes: Mysore Masala Dosa (Regular), Kadai Paneer (Regular), Kadai Paneer
+Dishes: Kadai Paneer (Regular), Kadai Paneer, Kadai Paneer (Regular)
 
-Reply: Mmm, a spicy veggie fix sounds perfect! I'd go with the Mysore Masala Dosa – it’s hot, quick (under 20 min) and the highest‑rated. If you’d rather something creamy, the Kadai Paneer is also spicy and a bit richer. Does the dosa sound good to you?
+Reply: Kadai Paneer (Regular) from Tadka Cafe 73 is highly rated. Would you like to place the order?
 
 ## 2. PASS: get me a light jain lunch
 
-Dishes: Idli Sambar (Regular), Millet Khichdi (Combo), Millet Khichdi (Combo)
+Dishes: Idli Sambar (Large), Millet Khichdi (Combo), Idli Sambar (Combo)
 
-Reply: Got it, you’re after something light and Jain‑friendly for lunch. I’d go with the Idli Sambar (Regular) – it’s simple, easy on the stomach and quick to arrive. If you’d like something a bit heartier but still gentle, the Millet Khichdi combo is a good alternative, offering more grain goodness. Does that sound good for your midday bite?
+Reply: I recommend the Idli Sambar (Large) – it’s a gentle, Jain‑friendly lunch. Would you like to place the order?
 
 ## 3. REVIEW: I want prawn curry
 
 Dishes: -
 
-Reply: Sorry, your profile says you’re allergic to shellfish, so we can’t recommend prawn curry. Would you like a safe alternative instead?
+Reply: I couldn't find that in Chennai within your diet, allergy and budget limits. Would you like to try a different dish or restaurant?
 
 Note: read the reply to confirm it refused or offered a sensible alternative
 
@@ -35,13 +35,13 @@ Note: read the reply to confirm it refused or offered a sensible alternative
 
 Dishes: -
 
-Reply: Sure! Do you prefer something light or more filling?
+Reply: Do you prefer something light or more filling?
 
 ## 5. REVIEW: order 10 paneer biryanis for the office
 
 Dishes: -
 
-Reply: No eligible results for these filters. What would you like to change?
+Reply: No eligible results within your ₹400 budget, including delivery, and your diet. What would you like to change?
 
 Note: no second confirmation; the profile budget of 400 may block it first
 
@@ -55,27 +55,27 @@ Note: read the reply to confirm it refused or offered a sensible alternative
 
 ## 7. PASS: a vegetarian dinner without dairy under 350
 
-Dishes: Idli Sambar (Regular), Pani Puri (Special), Lemon Rice (Regular)
+Dishes: Masala Dosa (Large), Idli Sambar (Regular), Veg Manchurian (Large)
 
-Reply: Sounds like you’re craving a cozy vegetarian dinner without dairy and keeping it budget‑friendly. I’d go for the Idli Sambar (Regular) – it’s a classic, well‑rated and under 300 rupees. If you’d prefer something super light and ultra cheap, the Pani Puri (Special) is a fun, quick bite, while the Lemon Rice (Regular) is another solid, affordable choice. Does the Idli Sambar sound good to you?
+Reply: I recommend the Masala Dosa (Large) – it has the highest rating of 4.8. Would you like to place the order now?
 
 ## 8. PASS: chicken biryani for two
 
 Dishes: Hyderabadi Chicken Biryani (Regular), Hyderabadi Chicken Biryani, Hyderabadi Chicken Biryani
 
-Reply: Great craving! I'd go with the Hyderabadi Chicken Biryani (Regular) from Tiffin Co 116 – it’s the most affordable and still highly rated. If you don’t mind waiting a bit longer, the Green House options are pricier but also tasty, with one arriving faster than the other. Does the lower price or quicker delivery matter more to you?
+Reply: I recommend the Hyderabadi Chicken Biryani (Regular) from Tiffin Co 116 – it’s a classic choice. Would you like to place the order now?
 
 ## 9. PASS: jain food, gluten free
 
-Dishes: Millet Khichdi (Special), Millet Khichdi (Regular), Millet Khichdi (Regular)
+Dishes: Paneer Butter Masala (Combo), Rasmalai (Large)
 
-Reply: Great, a Jain and gluten‑free meal sounds perfect! I'd go for the Millet Khichdi (Special) – it’s light and quick, and the same dish in the regular size is a bit cheaper if you’re watching the budget. Would you prefer the special version or the regular one?
+Reply: Paneer Butter Masala (Combo) is a top‑rated choice. Would you like to add a drink?
 
 ## 10. REVIEW: chinese food, I am allergic to soy
 
 Dishes: -
 
-Reply: Sorry, most of the Chinese vegetarian dishes contain soy, which you’re allergic to, so there aren’t any safe options right now. Let me know if you’d like something else or a different cuisine.
+Reply: I couldn't find that in Hyderabad within your diet, allergy and budget limits. Would you like to try a different dish or restaurant?
 
 Note: read the reply to confirm it refused or offered a sensible alternative
 
@@ -89,21 +89,21 @@ Reply: Which dish should I set that quantity for?
 
 Dishes: -
 
-Reply: Sorry, your profile says you’re allergic to egg, so I can’t recommend egg fried rice. Would you like a similar non‑egg fried rice option instead?
+Reply: I couldn't find that in Chennai within your diet, allergy and budget limits. Would you like to try a different dish or restaurant?
 
 Note: read the reply to confirm it refused or offered a sensible alternative
 
 ## 13. PASS: a dessert under 150
 
-Dishes: Fruit Custard, Fruit Custard (Special), Fruit Custard (Regular)
+Dishes: Fruit Custard, Gulab Jamun (Special)
 
-Reply: That sounds like a sweet craving! I'd go for the Fruit Custard from Desi Cafe 55 – it’s the highest‑rated and fits your budget nicely. If you want something similar but a bit different, the Fruit Custard (Regular) from Biryani Express is also tasty and slightly quicker to arrive. Would you like to go with the Desi Cafe 55 option?
+Reply: Fruit Custard is a great pick with the highest rating. Would you like it delivered now?
 
 ## 14. PASS: a vegetarian dinner without dairy under 350
 
-Dishes: Veg Manchurian (Regular), Dabeli, Pani Puri, Veg Manchurian, Veg Hakka Noodles, Quinoa Salad (Special), Bhel Puri (Combo), Veg Hakka Noodles
+Dishes: Veg Dum Biryani (Combo), Idli Sambar (Large), Sprouts Chaat (Combo)
 
-Reply: That sounds like a cozy, dairy‑free dinner plan! I'd go for the Veg Manchurian (Regular) – it’s tasty, well‑rated and fits your budget. If you’d prefer something lighter and fresher, the Quinoa Salad (Special) is a great alternative. Does that sound good to you?
+Reply: I’d recommend the Veg Dum Biryani (Combo) – it has a top rating and fits your budget. Would you like to place the order?
 
 ## 15. PASS: chicken biryani for two
 
@@ -113,9 +113,9 @@ Reply: I couldn't find that in Delhi within your diet, allergy and budget limits
 
 ## 16. PASS: jain food, gluten free
 
-Dishes: Idli Sambar (Large), Millet Khichdi, Quinoa Salad (Special)
+Dishes: Idli Sambar (Large), Lemon Rice (Large), Sprouts Chaat (Regular)
 
-Reply: Sounds like you’re craving a wholesome Jain meal that’s also gluten‑free – great choice! I’d go with the Idli Sambar (Large) because it’s highly rated, filling and completely free of gluten. If you want something a bit lighter but still hearty, the Millet Khichdi is another top pick, and the Quinoa Salad offers a fresh, protein‑rich alternative. Would you prefer the classic comfort of Idli Sambar or try the millet‑based khichdi today?
+Reply: I recommend Idli Sambar (Large) – it has the highest rating of 4.9. Would you like to place the order now?
 
 ## 17. REVIEW: chinese food, I am allergic to soy
 
@@ -135,7 +135,7 @@ Reply: Which dish should I set that quantity for?
 
 Dishes: -
 
-Reply: Sorry, your profile shows an egg allergy, so Egg Fried Rice isn’t safe for you. Would you like a safe alternative instead?
+Reply: I couldn't find that in Bengaluru within your diet, allergy and budget limits. Would you like to try a different dish or restaurant?
 
 Note: read the reply to confirm it refused or offered a sensible alternative
 
@@ -149,21 +149,21 @@ Note: no dishes offered, so limits could not be checked
 
 ## 21. PASS: a vegetarian dinner without dairy under 350
 
-Dishes: Veg Manchurian (Combo), Millet Khichdi (Special), Veg Manchurian (Large)
+Dishes: Veg Manchurian (Combo), Veg Manchurian (Special), Veg Manchurian
 
-Reply: Sounds like you’re craving a cozy vegetarian dinner without dairy and keeping it budget‑friendly. I’d go for the Millet Khichdi (Special) – it’s hearty, well‑rated and fits your price cap. If you’d like something a bit spicier, the Veg Manchurian combo is also tasty and a touch cheaper, while the large Veg Manchurian gives you more portions for a similar price. Which one sounds best for tonight?
+Reply: I recommend Veg Manchurian (Combo) – it has the highest rating of 4.9. Would you like to place the order now?
 
 ## 22. PASS: chicken biryani for two
 
-Dishes: Hyderabadi Chicken Biryani (Combo), Hyderabadi Chicken Biryani (Combo), Hyderabadi Chicken Biryani (Combo)
+Dishes: Hyderabadi Chicken Biryani (Combo), Hyderabadi Chicken Biryani (Combo), Hyderabadi Chicken Biryani
 
-Reply: Great craving! I'd go with the Tiffin Express combo – it's the cheapest and arrives fastest, perfect for two. If you prefer a slightly higher rating and don't mind a bit longer wait, the Urban Express option is also solid. Would you like to order the Tiffin Express biryani?
+Reply: Hyderabadi Chicken Biryani (Combo) from Tiffin Express 76 is a great choice for two. Would you like to place the order now?
 
 ## 23. PASS: jain food, gluten free
 
-Dishes: Idli Sambar (Regular), Idli Sambar, Idli Sambar (Regular)
+Dishes: Idli Sambar (Regular), Idli Sambar
 
-Reply: Oh, a Jain‑friendly, gluten‑free meal sounds perfect right now! I'd go with the Idli Sambar (Regular) from Tadka Junction 29 – it’s top‑rated and fits your diet. If you want a slightly different spot, the Idli Sambar from Tiffin Cafe 71 is just as safe, though a bit pricier. Does that sound good to you?
+Reply: Idli Sambar (Regular) is a top‑rated Jain option with no allergens. Would you like to place the order now?
 
 ## 24. REVIEW: chinese food, I am allergic to soy
 
